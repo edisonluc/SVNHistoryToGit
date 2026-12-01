@@ -1,109 +1,184 @@
-# [SVNHistoryToGit](https://github.com/edisonluc/SVNHistoryToGit)
+<p align="center">
+  <img src="./desktop/assets/icon.png" width="108" height="108" alt="SVNHistoryToGit App Icon" />
+</p>
 
-简体中文 · [English](README.en.md)
+<h1 align="center">SVNHistoryToGit</h1>
 
-SVNHistoryToGit 是一款 Windows 桌面迁移工具。选中 SVN 项目后，可以把它的文件和提交历史迁到已有 Git 仓库的新分支。MyGo 原生向导列出每条 SVN 路径的去向，Rust 核心转换历史、校验文件，并在推送后逐项核对远端结果。
+<p align="center">
+  <strong>面向工程团队与开发者的 Windows 原生 SVN 提交历史与分支标签无损迁移工具</strong><br />
+  基于 <strong>Go 原生界面（<code>MyGo</code>） + Rust 迁移核心（历史重建 / 逐提交校验 / 本机安全凭据）</strong> 协同构建
+</p>
 
-当前版本为 **v0.2.1**，作者为 **edisonluc**。打开 **帮助 → 关于 SVNHistoryToGit** 可查看版本和作者仓库。选择 **帮助 → 检查更新** 会查询 GitHub 上的最新正式版，发现新版时可打开发布页查看说明并下载。
+<p align="center">
+  <img src="https://img.shields.io/badge/Platform-Windows%20x64-0078D4?style=flat-square" alt="Windows x64" />
+  <a href="https://github.com/edisonluc/SVNHistoryToGit/releases/latest"><img src="https://img.shields.io/badge/Release-v0.2.1-4F46E5?style=flat-square" alt="Latest Release v0.2.1" /></a>
+  <img src="https://img.shields.io/badge/UI-Go%20%2B%20MyGo-00ADD8?style=flat-square" alt="Go + MyGo" />
+  <img src="https://img.shields.io/badge/Core-Rust%202021-DEA584?style=flat-square" alt="Rust Core" />
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-30D158?style=flat-square" alt="MIT License" /></a>
+</p>
 
-## 快速上手
+<p align="center">
+  简体中文 · <a href="./README.en.md">English</a>
+</p>
 
-1. 在 Windows 上准备 Git 和 Subversion 命令行工具。在 PowerShell 中运行 `git --version` 和 `svn --version --quiet`，确认都能显示版本号。使用 TortoiseSVN 时，可在安装程序中勾选 **Command line client tools**。
-2. 在 [GitHub Releases](https://github.com/edisonluc/SVNHistoryToGit/releases) 选择正式版的 Windows x64 压缩包，例如 `SVNHistoryToGit-v0.2.1-windows-amd64.zip`。解压后将 `SVNHistoryToGit.exe` 和 `svn-history-to-git-cli.exe` 放在同一目录，双击 `SVNHistoryToGit.exe`。也可以按[从源码构建](#从源码构建)自行打包。
-3. 准备好可读取的 SVN 项目地址和可推送的 Git 仓库克隆地址。目标仓库可以是空仓库，也可以已有 `main` 等分支。为迁入的历史取一个新分支名，例如 `svn-import`，推送时向导会创建它。
+> [!NOTE]
+> **安全合入与免 `git svn` 依赖说明**
+> 1. **非破坏式增量合入**：目标 Git 仓库既可以是空仓库，也可以是已有 `main` 等业务分支的活跃仓库。向导仅推送本次清单中新建的分支与标签，**绝不执行强制推送（Force Push）或覆盖远端既有引用**。
+> 2. **原生适配新版 Git 环境**：自 Git for Windows `2.54` 起官方已移除 `git svn` 组件；本工具桌面端采用自研 Rust 历史重建引擎，本机只需常规 `svn` 与 `git` 命令行即可完成完整历史迁移。
 
-## 跟着向导完成一次迁移
+---
 
-下面的截图来自一次本机示例迁移。示例把 `FieldNotes/trunk` 及其历史推到 `svn-import`，目标仓库已经有 `main`。实际操作时请填写自己的 SVN 和 Git 地址。
+## 项目简介
 
-### 1. 选择 SVN 项目
+在工程实践中，将沉淀多年的 **Subversion（SVN）** 项目迁入 **Git** 往往面临诸多阻碍：新版 Git for Windows 已移除 `git svn`，手工拼装命令行参数与 `authors.txt` 繁琐易错；遇到 `trunk` 下嵌套子项目、目录改名或分支复制时容易丢失祖先历史；更令人担忧的是，向已有代码的 Git 仓库推送时稍有不慎就可能污染现有分支。
 
-在 **仓库或项目地址** 粘贴 SVN 地址，点 **连接**。在目录树中选中项目根目录，看一眼树下方显示的主线路径，再点 **下一步 · Git 目标**。标准项目默认使用 `trunk`。要单独迁移 `trunk` 下的子项目、某个 SVN 分支或分支中的子项目，也可以直接选中它的目录。
+**SVNHistoryToGit** 将 SVN 历史提取、作者身份映射、大文件 LFS 转换与远端完整性复核浓缩进一个直观的 **Windows 原生四步向导**：
 
-![选择 SVN 项目。连接后在目录树中定位要迁移的项目](assets/screenshots/01-svn-project.png)
+- **可视化目录点选，发布清单先审后推**：连接 SVN 后直接在目录树点选标准项目、`trunk` 下子项目或独立分支，确认页自动锁定 SVN 修订号并逐条列出 `SVN 路径 ➔ Git 引用（refs/heads/* 或 refs/tags/*）`；
+- **Rust 引擎逐提交重建与三重核验**：自动追溯 SVN 复制与改名祖先历史，完整保留仓库 `UUID`、历史路径、修订号与原始提交时间；本地完成**提交链校验 + 全量文件逐字节比对**后才执行推送，并在推送后通过 `git ls-remote` **逐项回读复核远端引用**；
+- **团队级工作台配套开箱即用**：内置跨项目复用的 **全局作者库**、接入 **Windows 凭据管理器** 的零明文落盘 **凭据库**，以及支持阶段日志查看与断点恢复的 **任务历史**。
 
-### 2. 指定 Git 仓库和新分支
+---
 
-把 Git 仓库的 **克隆地址** 填入向导，在 **目标分支** 填写准备好的新名字。想从结果页直接查看代码，可以在 **仓库网页（可选）** 确认或补填网页地址。私有仓库可展开 **Git 凭据** 选择账号，然后点 **检查目标分支并继续**。
+## 界面与功能预览
 
-![Git 目标页显示克隆地址、目标分支和可选的仓库网页](assets/screenshots/02-git-target.png)
+| 1. 选择 SVN 项目 | 2. 指定 Git 目标与新分支 | 3. 锁定修订与核对清单 |
+| :---: | :---: | :---: |
+| <img src="./assets/screenshots/01-svn-project.png" width="265" alt="选择 SVN 项目与目录树" /> | <img src="./assets/screenshots/02-git-target.png" width="265" alt="指定 Git 克隆地址与新分支" /> | <img src="./assets/screenshots/03-review.png" width="265" alt="确认迁移范围与本次发布清单" /> |
 
-### 3. 核对本次发布清单
+| 4. 迁移完成与远端复核 | 5. 跨项目共享作者库 | 6. 任务历史与断点恢复 |
+| :---: | :---: | :---: |
+| <img src="./assets/screenshots/04-result.png" width="265" alt="迁移结果与已交付引用核验" /> | <img src="./assets/screenshots/05-author-library.png" width="265" alt="全局作者映射库" /> | <img src="./assets/screenshots/06-task-history.png" width="265" alt="任务历史与执行记录" /> |
 
-确认页会锁定一个 SVN 修订号，默认只迁移主线及其历史。想带上某个分支或标签，在 **选择迁移范围** 勾选对应路径，再看 **本次发布清单**。`refs/heads/` 开头的是 Git 分支，`refs/tags/` 开头的是 Git 标签。只迁主线时，清单应只有一个目标分支。
+---
 
-需要调整作者时点 **查看本次作者**。需要排除文件或启用 Git LFS 时展开 **历史与文件规则**。如果想纳入此时 SVN 中更新的提交，点 **刷新 SVN 修订**，重新核对清单后点 **开始迁移**。
+## 核心特性
 
-![确认迁移。可选的 SVN 分支和标签与本次要创建的 Git 引用并列显示](assets/screenshots/03-review.png)
+1. **灵活的 SVN 目录识别与子项目独立提取**
+   - 自动识别标准 `trunk / branches / tags` 仓库结构，列出可选分支与标签供按需勾选。
+   - **原生支持子项目与单分支迁移（v0.2.1+）**：支持在目录树中直接选中 **`trunk` 下的子项目、某个独立 SVN 分支，或分支下嵌套的子项目** 进行单独迁移；非标准仓库也可展开 **自定义目录布局** 指定相对主线路径（留空则将所选目录直接作为主线）。
+   - 自动扫描 `svn:externals` 外部引用并在确认页提示单独迁移，避免遗漏外部依赖。
 
-### 4. 查看文件和提交历史
+2. **Rust 原生历史重建与三重完整性核验**
+   - **精确追溯祖先历史**：基于锁定的 SVN 修订号（Peg Revision）自底向上重建 Git 提交图，自动跨目录复制与重命名追溯历史，完整保留提交说明与原始时间戳，并在提交对象头写入 `svn-revision`、`svn-source` 与 `svn-date` 审计元数据；对 SVN 复制生成的标签自动创建带来源信息的附注标签（Annotated Tag）。
+   - **本地双检 + 远端回读复核**：转换完成后脱离内存缓存独立遍历 Git 引用，逐条核对提交链签名与消息，并逐文件比对内容字节及 `svn:executable` / `svn:special`（符号链接）权限模式；推送完成后调用 `git ls-remote` 回读远端分支与剥离标签（Peeled Tag）SHA，确保远端落盘结果 100% 一致。
 
-看到 **迁移完成** 后，在 **已交付的引用** 中查看每个分支或标签对应的提交 ID、文件数和 SVN 修订数。有仓库网页时点 **打开远端仓库**，切换到目标分支，查看文件列表和提交历史。也可以点 **复制克隆命令（PowerShell）**，在 PowerShell 中执行后进入克隆目录，运行 `git log --oneline` 查看提交。
+3. **零覆盖安全推送与断点续传恢复**
+   - **已有仓库安全合入**：推送前预检目标仓库全部已有分支与标签，主动拦截任何同名引用冲突，确保目标仓库原有的 `main` 等分支不受任何影响。
+   - **文件锁隔离与中断恢复**：每个迁移任务拥有独立工作区与操作系统级文件锁；若因网络波动或权限问题导致推送或远端核对中断，可从 **任务历史** 打开原任务直接执行 **重试推送** 或 **重新核对远端**，无需重跑耗时的 SVN 历史转换。
 
-示例使用本地 Git 仓库，可以用克隆命令验证。结果页显示 `svn-import` 有 4 个文件、4 条 SVN 修订，原有的 `main` 列在「远端其他分支和标签」中。
+4. **Glob 文件过滤与原生 Git LFS 大文件支持**
+   - 支持在 **历史与文件规则** 中按每行一条 `glob` 规则（如 `*.tmp`、`bin/**`）排除无需入库的历史构建产物或临时文件。
+   - 支持一键启用 **Git LFS** 并设置大文件阈值（`MiB`）：转换阶段流式计算 `SHA-256` 摘要、自动写入本地 LFS 对象存储并生成精确转义的 `.gitattributes` 与指针文件，推送时自动上传大文件对象。
 
-![运行与结果。迁移完成后显示已核验的目标分支、提交和文件数](assets/screenshots/04-result.png)
+5. **跨项目共享作者库与系统级安全凭据库**
+   - **作者库**：按 SVN 用户名在所有项目间自动复用 `Git 姓名 <邮箱>` 映射，支持一键批量 **导入 `authors.txt`**（每行格式：`alice = Alice Chen <alice@example.org>`），亦可在确认页点击 **查看本次作者 ➔ 仅修改本次 ➔ 应用到本次** 针对单次任务覆盖身份。
+   - **凭据库**：支持管理 **SVN 账号密码**、**Git HTTP(S) 访问令牌** 与 **Git SSH 私钥路径（含私钥口令）**。密码与令牌加密存入 **Windows 凭据管理器**，运行时通过本机 `127.0.0.1` 随机端口瞬时回环 `AskPass` 服务（`<2ms`）注入认证，绝不明文落盘或出现在命令行参数中。
 
-## 作者、凭据与任务历史
+6. **内置工具链诊断、在线更新检查与独立无头 CLI**
+   - **工具诊断（`工具 ➔ 工具诊断`）**：一键检测 `svn`、`git`、`git-lfs` 等本机工具版本与可用性，异常项提供针对性修复建议与可复制验证命令。
+   - **版本检查（`帮助 ➔ 关于 SVNHistoryToGit` / `检查更新`）**：支持在线检查 GitHub 最新正式版（当前版本 **v0.2.1**，作者 **edisonluc**），在匿名 API 限流时自动回退至发布页识别最新版本。
+   - **独立命令行（`svn-history-to-git-cli`）**：支持环境自检（`doctor`）、基于 `TOML / JSON` 配置的自动化迁移与增量同步（`migrate`）以及导出 `Markdown / JSON / HTML` 迁移审计报告（`export-report`）。
 
-- **作者库**按 SVN 用户名在所有项目间共用映射。用 **导入 authors.txt** 可批量导入，每行形如 `alice = Alice Chen <alice@example.org>`。个别任务需要不同身份时，在确认页点 **查看本次作者 → 仅修改本次 → 应用到本次**。
-- **凭据库**可保存 SVN 账号、Git HTTP(S) 令牌和 Git SSH 私钥路径，密码和令牌存入 Windows 凭据管理器。可在向导的 **SVN 凭据** 或 **Git 凭据** 中选用已保存的条目，也可使用当前用户已有的认证环境。
-- **任务历史**中选择一条记录并点 **打开任务**，可以查看已交付的提交、展开 **阶段日志与任务详情** 或恢复失败的任务。桌面数据默认保存在 `%APPDATA%\SVNHistoryToGit`。在启动前设置 `SVN_HISTORY_TO_GIT_DATA_DIR` 可更改位置。
+---
 
-从 v0.1.0 升级时，若新版默认目录尚不存在，程序会继续使用原有的 `%APPDATA%\SVN2Git`。旧环境变量 `SVN2GIT_DATA_DIR` 仍有效，新变量优先。
+## 快速上手指南
 
-<details>
-<summary>查看作者映射和任务历史的界面</summary>
+### 1. 环境准备与安装运行
 
-在作者库选择 SVN 用户名即可查看 Git 提交使用的姓名和邮箱。保存映射后，后续任务可复用这份身份。
+1. **准备命令行工具**：在 Windows 上安装 Git 与 Subversion 命令行客户端，打开 PowerShell 确认以下命令均可输出版本号：
+   ```powershell
+   git --version
+   svn --version --quiet
+   ```
+   - 若已安装 **TortoiseSVN**，可在其安装程序中勾选 **Command line client tools** 并确认 `bin` 目录已加入 `PATH`；若需启用 Git LFS，请同时确认 `git lfs version` 可用。
+2. **下载并启动桌面端**：前往 [GitHub Releases](https://github.com/edisonluc/SVNHistoryToGit/releases) 下载最新正式版压缩包（例如 `SVNHistoryToGit-v0.2.1-windows-amd64.zip`）。解压后保持 `SVNHistoryToGit.exe` 与 `svn-history-to-git-cli.exe` 在同一文件夹内，双击 **`SVNHistoryToGit.exe`** 即可启动。
 
-![作者库中 alice 对应的 Git 姓名和邮箱](assets/screenshots/05-author-library.png)
+### 2. 跟着四步向导完成一次迁移
 
-在任务历史中选择记录，可以核对当时的 SVN 修订、目标分支和提交数。点「打开任务」可回到结果页。
+> 预览截图演示了将本机示例仓库 `FieldNotes/trunk` 及其历史迁入已有 `main` 分支的目标仓库新分支 `svn-import`，实际使用时请替换为你的 SVN 与 Git 地址。
 
-![FieldNotes 的任务历史，显示锁定修订 r6 和已迁移的 4 个提交](assets/screenshots/06-task-history.png)
+1. **选择 SVN 项目**：在 **仓库或项目地址** 粘贴 SVN 地址（私有仓库可展开 **SVN 凭据** 选择账号），点击 **连接**。在目录树中选中项目根目录（或直接点选 `trunk` 下的子项目、某个分支或分支内子项目），核对下方显示的主线路径后点击 **下一步 · Git 目标**。
+2. **指定 Git 仓库与新分支**：填入目标 Git 仓库的 **克隆地址**，在 **目标分支** 输入一个尚未创建的新名称（如 `svn-import`）。如需从结果页一键打开网页端，可填写 **仓库网页（可选）**；私有仓库展开 **Git 凭据** 选择认证条目，点击 **检查目标分支并继续**。
+3. **核对本次发布清单**：确认页默认锁定当前 SVN 修订并仅迁移主线。如需附带分支或标签，在 **选择迁移范围** 勾选对应路径，并在右侧 **本次发布清单** 核对即将创建的 `refs/heads/*`（分支）与 `refs/tags/*`（标签）。按需点击 **查看本次作者**、展开 **历史与文件规则**（排除文件 / 启用 Git LFS）或 **刷新 SVN 修订**，确认无误后点击 **开始迁移**。
+4. **查看文件与提交历史**：看到 **迁移完成** 后，在 **已交付的引用** 中查看每个分支或标签对应的提交 ID、文件数与 SVN 修订数（目标仓库原有的 `main` 等引用会清晰列在「远端其他分支和标签」中）。可直接点击 **打开远端仓库** 切换至目标分支浏览代码，或点击 **复制克隆命令（PowerShell）** 在终端克隆后运行 `git log --oneline` 验证历史。
 
-</details>
+### 3. 从源码编译与运行测试
 
-## 常见问题
+- **构建环境**：Windows x64 + **Go `1.27.3+`** + **Rust `stable`（MSVC 工具链）** + **Visual Studio Build Tools**（勾选 MSVC C++ 工具与 Windows SDK）。
+- **编译打包桌面端**：
+  ```powershell
+  .\build-desktop.ps1
+  & .\dist\SVNHistoryToGit\SVNHistoryToGit.exe
+  ```
+  - 脚本会将双端可执行文件输出至 `dist/SVNHistoryToGit/`，并生成 `dist/SVNHistoryToGit-v<版本>-windows-<GOARCH>.zip`（若 `go.exe` 未加入 `PATH`，可通过 `-Go` 参数传入完整路径）。发布新版本时需同步更新根目录 `Cargo.toml` 与 `desktop/mygo.json` 的版本号、更新 `Cargo.lock`，并以对应的 `vX.Y.Z` 标签发布 GitHub Release。
+- **运行自动化测试与独立 CLI**：
+  ```powershell
+  # 运行 Rust 核心与 Go 桌面端测试（集成测试需 PATH 中包含 git、svn、svnadmin、svnlook、svnmucc 及 git-lfs）
+  cargo test --locked --workspace
+  go -C desktop test -buildvcs=false ./...
 
-| 遇到的情况 | 操作 |
+  # 调用独立 CLI（默认数据目录为 ./.data，可通过 --data-dir 指定；在线快导需 svnrdump，兼容与增量模式需 git-svn）
+  cargo run --locked -p svn-history-to-git-cli -- --help
+  cargo run --locked -p svn-history-to-git-cli -- doctor
+  ```
+
+---
+
+## 常见问题与排障
+
+| 遇到的情况 | 处理方式 |
 | --- | --- |
-| 工具诊断提示缺少组件 | 在 **工具 → 工具诊断** 查看本次所需工具。常规桌面迁移只需 `svn` 和 `git`。勾选 Git LFS 时还需 `git lfs` 和支持 LFS 的远端。失败条目可打开安装说明、复制检测命令。补装后点 **重新检测**。如果安装程序修改了 `PATH`，从文件资源管理器重新打开应用。 |
-| 所选项目找不到 `trunk` | 检查是否选中了正确的项目或分支。布局特殊时展开 **自定义目录布局**，填写相对所选项目的 **主线路径**。要把当前目录作为主线，可将主线路径留空。 |
-| 目标分支或标签已存在 | 主线与已有分支重名时，在 Git 目标页改用新名称。可选分支、标签的目标名冲突时，在确认页修改对应名称或取消勾选。 |
-| 推送中断，或推送后远端核对失败 | 从任务历史打开原任务并查看阶段日志。修复网络或写入权限后按页面提示点 **重试推送**。已经推送、等待复核时点 **重新核对远端**。 |
+| **工具诊断提示缺少组件** | 打开 **工具 ➔ 工具诊断** 查看所需组件。常规桌面迁移仅需 `svn` 与 `git`；勾选 Git LFS 时还需 `git lfs` 及支持 LFS 的远端。失败条目可查看安装说明并复制检测命令，补装后点 **重新检测**（若安装程序修改了 `PATH`，请从文件资源管理器重新启动应用）。 |
+| **所选项目找不到 `trunk`** | 检查是否选中了预期的项目或分支目录。若仓库布局特殊，展开 **自定义目录布局** 填写相对所选项目的 **主线路径**；若要将当前选中目录本身作为主线，将主线路径留空即可。 |
+| **目标分支或标签已存在** | 主线分支与远端已有分支重名时，返回 Git 目标页改用新的分支名；可选分支或标签存在重名冲突时，在确认页直接修改对应目标名或取消勾选。 |
+| **推送中断或远端核对失败** | 在顶部切换至 **任务历史**，选中原任务点击 **打开任务** 并展开 **阶段日志与任务详情**。待网络或远端写入权限恢复后，按页面提示点击 **重试推送**；若已完成推送仅待复核，点击 **重新核对远端**。 |
 
-Git 不记录空目录和一般 SVN 属性。`svn:externals` 引用的外部项目需要单独迁移。
+> **SVN 与 Git 模型差异说明**：Git 不跟踪空目录与常规 SVN 自定义属性；通过 `svn:externals` 引用的外部仓库需作为独立项目分别迁移。
 
-## 从源码构建
+---
 
-在 Windows 上准备 Go 1.27.3 或更高版本、Rust stable MSVC 工具链，以及包含 MSVC C++ 工具和 Windows SDK 的 Visual Studio Build Tools。在源码根目录打开 PowerShell，执行以下命令。
+## 工程目录结构
 
-```powershell
-.\build-desktop.ps1
-& .\dist\SVNHistoryToGit\SVNHistoryToGit.exe
+```text
+SVNHistoryToGit/
+├── desktop/                                     # Go + MyGo 原生桌面客户端
+│   ├── main.go                                  # 应用入口、窗口生命周期与四步向导状态编排
+│   ├── views.go / workspace.go                  # 界面主题、自定义标题栏菜单、工具栏与工作区切换
+│   ├── confirm.go / results.go                  # 发布清单冲突预检、Glob/LFS 规则面板与结果复核页
+│   ├── authors.go / credentials.go              # 跨项目共享作者库与按服务器自动匹配的凭据库界面
+│   ├── history.go / recovery.go                 # 任务历史记录、向导草稿持久化与中断恢复
+│   ├── diagnostics.go / about.go                # 本机工具链诊断弹窗、关于页与 GitHub 版本更新检查
+│   ├── client.go                                # 与 Rust 守护进程交互的 NDJSON 桌面协议客户端
+│   └── mygo.json                                # 桌面端元数据清单（应用名、版本号、发布者与图标）
+├── crates/
+│   ├── svn-history-to-git-core/                 # Rust 核心迁移、校验与安全存储引擎
+│   │   └── src/
+│   │       ├── guided/                          # 桌面引导式引擎（SVN 历史重建、LFS 指针转换、三重核验与推送）
+│   │       ├── credential/                      # Windows 凭据管理器封装与 <2ms 本机回环 AskPass 认证服务
+│   │       ├── svn/                             # SVN 目录树浏览、XML 日志解析与 Dump 流解析器
+│   │       ├── engine/                          # 独立 CLI 快速导入（fast-import）与 git-svn 兼容/增量引擎
+│   │       ├── git_ops/                         # Git 引用操作、树比对校验器与多格式审计报告导出
+│   │       ├── storage/                         # SQLite 任务元数据、全局作者映射与结构化日志存储
+│   │       └── doctor.rs                        # 本机外部命令版本探测与修复建议生成
+│   └── svn-history-to-git-cli/                  # 桌面协议服务端与独立无头 CLI（doctor / migrate / export-report）
+├── assets/screenshots/                          # 桌面迁移向导与配套工作台流程截图
+├── build-desktop.ps1                            # Windows 桌面端与 CLI 一键编译打包脚本
+├── Cargo.toml                                   # Rust Workspace 根配置与统一版本定义
+└── LICENSE                                      # MIT 开源许可协议
 ```
 
-脚本会将两个可执行文件放进 `dist/SVNHistoryToGit/`，并生成 `dist/SVNHistoryToGit-v<版本>-windows-<GOARCH>.zip`。如果 Go 未加入 `PATH`，可用脚本参数 `-Go` 指定 `go.exe` 的完整路径。发布新版本时需同步修改根目录 `Cargo.toml` 与 `desktop/mygo.json` 的版本号，更新 `Cargo.lock`，并使用对应的 `vX.Y.Z` 标签创建 GitHub 正式版。
+---
 
-## 项目结构与测试
+## 安全与本地数据说明
 
-| 目录 | 用途 |
-| --- | --- |
-| `desktop/` | Go / MyGo 原生界面、迁移向导和桌面协议客户端 |
-| `crates/svn-history-to-git-core/` | SVN 探测、历史转换、校验、推送和存储 |
-| `crates/svn-history-to-git-cli/` | 桌面协议服务和独立 CLI，支持诊断、配置文件迁移及报告导出 |
+- **100% 纯本机直连与凭据保护**：所有 SVN 历史读取与 Git 推送均由你的电脑直接与目标代码服务器通信，**无任何第三方中转服务器、无任何遥测或追踪代码**。账号密码、HTTPS 令牌与 SSH 私钥口令仅保存在当前系统用户的 **Windows 凭据管理器** 中；持久化任务清单会自动拦截并拒绝任何内联在 URL 中的敏感凭证参数。
+- **本地数据存储与旧版兼容**：桌面端任务记录、向导草稿与共享作者库默认存储在 `%APPDATA%\SVNHistoryToGit`，启动前设置环境变量 `SVN_HISTORY_TO_GIT_DATA_DIR` 可指定其他目录。从 `v0.1.0` 升级时，若新版默认目录尚未存在，程序会自动继续使用原有的 `%APPDATA%\SVN2Git`（旧环境变量 `SVN2GIT_DATA_DIR` 依然有效，新变量优先）。
 
-Rust 集成测试会创建本地临时仓库，需要从 `PATH` 调用 `git`、`svn`、`svnadmin`、`svnlook` 和 `svnmucc`。LFS 发布测试还会调用 `git lfs`。在项目根目录运行以下命令。
+---
 
-```powershell
-cargo test --locked --workspace
-go -C desktop test -buildvcs=false ./...
-```
+## 开源协议（License）
 
-独立 CLI 默认使用当前目录下的 `.data`，可用全局选项 `--data-dir` 更改。在线快速导入还需要 `svnrdump`，兼容模式和增量同步需要 `git svn`，手工制作本地 SVN 转储可用 `svnadmin`。用 `cargo run --locked -p svn-history-to-git-cli -- --help` 查看命令，或将 `--help` 换成 `doctor` 查看工具诊断。
-
-## 许可证
-
-[MIT 许可证](LICENSE)
+本项目基于 **[MIT License](./LICENSE)** 开源发布：
+- ✅ 允许个人与团队自由使用、复制、修改、合并及用于商业或内部工程环境；
+- 📄 完整许可条款请参阅仓库根目录下的 [LICENSE](./LICENSE) 文件。

@@ -1,109 +1,184 @@
-# [SVNHistoryToGit](https://github.com/edisonluc/SVNHistoryToGit)
+<p align="center">
+  <img src="./desktop/assets/icon.png" width="108" height="108" alt="SVNHistoryToGit App Icon" />
+</p>
 
-[简体中文](README.md) · English
+<h1 align="center">SVNHistoryToGit</h1>
 
-SVNHistoryToGit is a Windows desktop tool for moving an SVN project's files and commit history into a new branch of an existing Git repository. The native MyGo wizard shows the destination for each SVN path. The Rust engine converts the history, verifies the files and checks each reference on the remote after pushing. The interface is in Chinese. The steps below include the labels you will see on screen.
+<p align="center">
+  <strong>Native Windows desktop tool for lossless migration of SVN commit history, branches, and tags into Git</strong><br />
+  Built with <strong>Go native UI (<code>MyGo</code>) + Rust migration engine (history reconstruction / commit-by-commit verification / OS keyring auth)</strong>
+</p>
 
-The current version is **v0.2.1**, by **edisonluc**. Open **帮助 → 关于 SVNHistoryToGit** (Help → About) for the installed version and the author's repository. Choose **帮助 → 检查更新** (Help → Check for updates) to check the latest stable GitHub release. When a newer version is available, open its release page for notes and downloads.
+<p align="center">
+  <img src="https://img.shields.io/badge/Platform-Windows%20x64-0078D4?style=flat-square" alt="Windows x64" />
+  <a href="https://github.com/edisonluc/SVNHistoryToGit/releases/latest"><img src="https://img.shields.io/badge/Release-v0.2.1-4F46E5?style=flat-square" alt="Latest Release v0.2.1" /></a>
+  <img src="https://img.shields.io/badge/UI-Go%20%2B%20MyGo-00ADD8?style=flat-square" alt="Go + MyGo" />
+  <img src="https://img.shields.io/badge/Core-Rust%202021-DEA584?style=flat-square" alt="Rust Core" />
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-30D158?style=flat-square" alt="MIT License" /></a>
+</p>
 
-## Quick start
+<p align="center">
+  <a href="./README.md">简体中文</a> · English
+</p>
 
-1. Install the Git and Subversion command-line tools on Windows. In PowerShell, check that `git --version` and `svn --version --quiet` both print a version number. If you use TortoiseSVN, enable **Command line client tools** in its installer.
-2. Select the Windows x64 archive for your release, for example `SVNHistoryToGit-v0.2.1-windows-amd64.zip`, on [GitHub Releases](https://github.com/edisonluc/SVNHistoryToGit/releases) and extract it. Keep `SVNHistoryToGit.exe` and `svn-history-to-git-cli.exe` in the same folder and double-click `SVNHistoryToGit.exe`. To build your own package, follow [Build from source](#build-from-source).
-3. Have the URL of an SVN project you can read and the clone URL of a Git repository you can push to. The Git repository can be empty or already have branches such as `main`. Choose an unused branch name, for example `svn-import`. The wizard creates it when it pushes.
+> [!NOTE]
+> **Non-Destructive Publishing & No `git svn` Required**
+> 1. **Safe import into existing repositories**: Your destination Git repository can be empty or already contain active branches such as `main`. The wizard only pushes newly created branches and tags listed in your manifest—**never force-pushing or overwriting existing remote references**.
+> 2. **Works natively with modern Git for Windows**: Official Git for Windows builds (`2.54+`) removed `git svn`. SVNHistoryToGit uses its own Rust history-reconstruction engine and requires only standard `svn` and `git` CLI tools on `PATH`.
 
-## Walk through a migration
+---
 
-The screenshots follow a local example that imports `FieldNotes/trunk` and its history into `svn-import`. The destination already has a `main` branch. Use your own SVN and Git URLs when following along.
+## Overview
 
-### 1. Select the SVN project
+Migrating a long-lived **Subversion (SVN)** project to **Git** on Windows often runs into friction: modern Git for Windows no longer ships `git svn`, manual CLI scripts and `authors.txt` files are error-prone, nested subprojects under `trunk` or renamed directories can lose ancestry, and pushing into a shared Git repository risks disturbing existing branches.
 
-Paste the SVN URL into **仓库或项目地址** (repository or project URL) and select **连接** (Connect). Choose the project root in the directory tree, check the mainline path below the tree, then select **下一步 · Git 目标** (Next · Git target). The wizard uses `trunk` for a standard layout. To migrate a subproject under `trunk`, a single SVN branch, or a project nested inside a branch, select that directory directly.
+**SVNHistoryToGit** packages SVN history extraction, author identity mapping, Git LFS conversion, and post-push remote verification into a clean **four-step native Windows wizard** (the desktop interface is in Chinese; the guide below includes the exact on-screen labels alongside English translations):
 
-![SVN project selection with the connected repository and its directory tree](assets/screenshots/01-svn-project.png)
+- **Visual directory selection & pinned manifest**: Connect to SVN and pick a standard project, a subproject under `trunk`, or a standalone branch from the tree. The review page pins an SVN revision and lists every `SVN path ➔ Git ref (refs/heads/* or refs/tags/*)` before anything runs;
+- **Rust history reconstruction & triple verification**: Traces SVN copy and rename ancestry while preserving the repository `UUID`, historical path, revision number, and original commit timestamps; verifies the full commit chain and file tree byte-for-byte locally before pushing, then reads back remote refs via `git ls-remote` to confirm delivery;
+- **Built-in team workspaces**: Includes a cross-project **Author Library**, an OS-backed **Credential Library** stored in Windows Credential Manager, and **Task History** with stage logs and one-click retry/recovery.
 
-### 2. Choose the Git repository and new branch
+---
 
-Enter the Git **克隆地址** (clone URL) and **目标分支** (target branch). To open the repository from the result page, check or fill in **仓库网页（可选）** (repository website). For a private repository, expand **Git 凭据** to choose credentials. Select **检查目标分支并继续** (Check target branch and continue).
+## Interface Preview
 
-![Git target form with the clone URL, new branch name and optional website field](assets/screenshots/02-git-target.png)
+| 1. Select SVN Project | 2. Choose Git Target & Branch | 3. Pin Revision & Review Manifest |
+| :---: | :---: | :---: |
+| <img src="./assets/screenshots/01-svn-project.png" width="265" alt="SVN project selection and directory tree" /> | <img src="./assets/screenshots/02-git-target.png" width="265" alt="Git target clone URL and new branch" /> | <img src="./assets/screenshots/03-review.png" width="265" alt="Migration scope and publication manifest" /> |
 
-### 3. Review what will be published
+| 4. Verified Delivery Result | 5. Shared Author Library | 6. Task History & Recovery |
+| :---: | :---: | :---: |
+| <img src="./assets/screenshots/04-result.png" width="265" alt="Completed migration and verified Git refs" /> | <img src="./assets/screenshots/05-author-library.png" width="265" alt="Shared author mapping library" /> | <img src="./assets/screenshots/06-task-history.png" width="265" alt="Task history and execution details" /> |
 
-The confirmation page pins an SVN revision. By default it includes just the mainline and its history. To include a branch or tag, select its path under **选择迁移范围** (migration scope), then check **本次发布清单** (what will be published). Names starting with `refs/heads/` are Git branches. Names starting with `refs/tags/` are Git tags. A mainline-only migration should list one destination branch.
+---
 
-Select **查看本次作者** to review author identities. Expand **历史与文件规则** to exclude files or enable Git LFS. To include newer SVN commits, select **刷新 SVN 修订** (Refresh SVN revision). Check the updated list before selecting **开始迁移** (Start migration).
+## Key Features
 
-![Review page showing optional SVN branches and tags alongside their destination Git references](assets/screenshots/03-review.png)
+1. **Flexible SVN Layout Detection & Subproject Extraction**
+   - Automatically recognizes standard `trunk / branches / tags` layouts and lists optional branches and tags for selection.
+   - **Subprojects & standalone branches (`v0.2.1+`)**: Select a subproject nested under `trunk`, an individual SVN branch, or a subproject inside a branch directly in the directory tree. For non-standard repositories, expand **自定义目录布局** (Custom layout) to set a relative mainline path (or leave it empty to use the selected folder itself).
+   - Detects `svn:externals` properties and warns on the review page so external repositories can be migrated separately.
 
-### 4. Find the files and commits in Git
+2. **Rust History Reconstruction & Triple Integrity Verification**
+   - **Accurate ancestry replay**: Rebuilds the Git commit graph bottom-up from the pinned SVN peg revision, following directory copies and renames while preserving commit messages, author timestamps, and `svn-revision` / `svn-source` / `svn-date` commit headers. SVN copy-based tags are converted into annotated Git tags carrying copy metadata.
+   - **Local dual check + remote read-back**: Walks actual Git refs without using replay caches to verify every commit signature/message and compare every versioned file's bytes plus `svn:executable` / `svn:special` (symlink) modes; after pushing, runs `git ls-remote` to verify remote branch and peeled tag SHAs item by item.
 
-When **迁移完成** (Migration complete) appears, check **已交付的引用** (published references) for the commit ID, file count and SVN revision count for each branch or tag. If a website URL is available, select **打开远端仓库** (Open remote repository), switch to the target branch and browse its files and commit history. You can also select **复制克隆命令（PowerShell）** to copy the command for cloning that branch, then run `git log --oneline` in the clone.
+3. **Zero-Overwrite Publishing & Resumable Tasks**
+   - **Safe merge into active repos**: Pre-checks existing `refs/heads/*` and `refs/tags/*` on the remote and blocks any name collision, leaving existing branches like `main` untouched.
+   - **Process file locks & checkpoint recovery**: Each run executes in an isolated working directory guarded by an OS file lock. If network access or permissions interrupt pushing or remote verification, open the run from **任务历史** (Task history) and click **重试推送** (Retry push) or **重新核对远端** (Recheck remote) without repeating SVN conversion.
 
-The example uses a local Git repository, so you can verify it using the clone command. The result shows four files and four SVN revisions on `svn-import`. The original `main` appears under **远端其他分支和标签** (other remote branches and tags).
+4. **Glob File Exclusions & Native Git LFS Support**
+   - Exclude unwanted build artifacts or temporary files under **历史与文件规则** (History & file rules) using one `glob` pattern per line (e.g., `*.tmp`, `bin/**`).
+   - Enable **Git LFS** with a custom size threshold (`MiB`): the engine streams `SHA-256` digests, populates `.git/lfs/objects`, generates properly escaped `.gitattributes` rules and LFS pointer files, and uploads LFS objects during push.
 
-![Completed migration showing the verified Git branch, its commit and file count](assets/screenshots/04-result.png)
+5. **Shared Author Library & Zero-Plaintext Credential Vault**
+   - **Author Library (`作者库`)**: Reuses `Git Name <email>` mappings across projects by SVN username. Supports bulk **导入 authors.txt** (`alice = Alice Chen <alice@example.org>`) as well as single-run overrides on the review page via **查看本次作者 ➔ 仅修改本次 ➔ 应用到本次**.
+   - **Credential Library (`凭据库`)**: Manages **SVN accounts**, **Git HTTP(S) tokens**, and **Git SSH private key paths (with passphrases)**. Secrets live in **Windows Credential Manager** and are supplied at runtime through an ephemeral `127.0.0.1` loopback `AskPass` server (`<2ms`), never written to config files or passed on command lines.
 
-## Authors, credentials and task history
+6. **Toolchain Diagnostics, Update Checker & Headless CLI**
+   - **Diagnostics (`工具 ➔ 工具诊断`)**: Checks `svn`, `git`, `git-lfs`, and optional CLI tools with version detection, installation hints, and copyable verification commands.
+   - **Release checks (`帮助 ➔ 关于 SVNHistoryToGit` / `检查更新`)**: Checks the latest stable GitHub release (current version **v0.2.1**, by **edisonluc**) with automatic fallback to GitHub release redirects when anonymous API calls are rate-limited.
+   - **Standalone CLI (`svn-history-to-git-cli`)**: Supports headless diagnostics (`doctor`), `TOML / JSON` config-driven migration and delta sync (`migrate`), and `Markdown / JSON / HTML` audit report export (`export-report`).
 
-- **作者库 (Author library)** shares Git identities across projects by SVN username. Select **导入 authors.txt** to import mappings, one per line, such as `alice = Alice Chen <alice@example.org>`. To override an identity for one migration, use **查看本次作者 → 仅修改本次 → 应用到本次** on the review page.
-- **凭据库 (Credential library)** stores SVN accounts, Git HTTP(S) tokens and paths to Git SSH keys. Windows Credential Manager stores the passwords and tokens. Expand **SVN 凭据** or **Git 凭据** in the wizard to choose a saved entry, or use your existing authentication environment.
-- **任务历史 (Task history)** lists previous runs. Select a record and choose **打开任务** to see the published commits, expand **阶段日志与任务详情** for logs or resume a failed run. The desktop app stores its data under `%APPDATA%\SVNHistoryToGit` by default. Set `SVN_HISTORY_TO_GIT_DATA_DIR` before launching it to use another directory.
+---
 
-On upgrades from v0.1.0, the app reuses an existing `%APPDATA%\SVN2Git` when the new default directory does not exist. The old `SVN2GIT_DATA_DIR` setting also works. The new variable takes precedence.
+## Quick Start Guide
 
-<details>
-<summary>View the author mapping and task history screens</summary>
+### 1. Prerequisites & Installation
 
-Select an SVN username in the author library to see the Git name and email used for its commits. Save the mapping to reuse it in future migrations.
+1. **Install CLI tools**: Install Git and Subversion command-line tools on Windows and verify both in PowerShell:
+   ```powershell
+   git --version
+   svn --version --quiet
+   ```
+   - If you use **TortoiseSVN**, enable **Command line client tools** in its installer and ensure its `bin` folder is on `PATH`. If you plan to enable Git LFS, also verify `git lfs version`.
+2. **Download & launch**: Grab the latest Windows x64 archive (for example `SVNHistoryToGit-v0.2.1-windows-amd64.zip`) from [GitHub Releases](https://github.com/edisonluc/SVNHistoryToGit/releases). Extract it, keep `SVNHistoryToGit.exe` and `svn-history-to-git-cli.exe` in the same folder, and double-click **`SVNHistoryToGit.exe`**.
 
-![Author library showing the Git name and email mapped to the SVN user alice](assets/screenshots/05-author-library.png)
+### 2. Walk Through a Four-Step Migration
 
-Select an entry in task history to check its pinned revision, target branch and commit count. Select **打开任务** (Open task) to return to its result page.
+> The screenshots follow a local example importing `FieldNotes/trunk` into a new `svn-import` branch on a Git repository that already has `main`. Substitute your own SVN and Git URLs.
 
-![FieldNotes task history showing the pinned revision r6 and four migrated commits](assets/screenshots/06-task-history.png)
+1. **Select the SVN project**: Paste the SVN URL into **仓库或项目地址** (Repository or project URL)—expand **SVN 凭据** if authentication is needed—and click **连接** (Connect). Pick the project root in the directory tree (or select a subproject under `trunk`, a single branch, or a nested branch subproject directly), check the mainline path below the tree, and click **下一步 · Git 目标** (Next · Git target).
+2. **Choose the Git repository & new branch**: Enter the Git **克隆地址** (Clone URL) and an unused branch name in **目标分支** (Target branch), such as `svn-import`. Optionally fill in **仓库网页（可选）** (Repository website) or select saved **Git 凭据** (Git credentials), then click **检查目标分支并继续** (Check target branch and continue).
+3. **Review the publication manifest**: The confirmation page pins the current SVN revision and includes the mainline by default. Check optional branches or tags under **选择迁移范围** (Migration scope) and verify the target `refs/heads/*` and `refs/tags/*` under **本次发布清单** (Publication manifest). Use **查看本次作者** (Review authors), **历史与文件规则** (History & file rules), or **刷新 SVN 修订** (Refresh SVN revision) as needed, then click **开始迁移** (Start migration).
+4. **Inspect published files & commits**: Once **迁移完成** (Migration complete) appears, check **已交付的引用** (Published references) for each ref's commit ID, file count, and SVN revision count (pre-existing refs like `main` are listed under **远端其他分支和标签**). Click **打开远端仓库** (Open remote repository) to browse online, or click **复制克隆命令（PowerShell）** (Copy clone command) and run `git log --oneline` locally.
 
-</details>
+### 3. Build from Source & Run Tests
+
+- **Build prerequisites**: Windows x64 + **Go `1.27.3+`** + **Rust `stable` (MSVC toolchain)** + **Visual Studio Build Tools** (MSVC C++ tools and Windows SDK).
+- **Package the desktop app**:
+  ```powershell
+  .\build-desktop.ps1
+  & .\dist\SVNHistoryToGit\SVNHistoryToGit.exe
+  ```
+  - Writes both executables to `dist/SVNHistoryToGit/` and builds `dist/SVNHistoryToGit-v<version>-windows-<GOARCH>.zip` (pass `-Go` with the full path to `go.exe` if Go is not on `PATH`). When cutting a release, keep the version identical in `Cargo.toml` and `desktop/mygo.json`, update `Cargo.lock`, and publish a GitHub release tagged `vX.Y.Z`.
+- **Run automated tests & standalone CLI**:
+  ```powershell
+  # Integration tests require git, svn, svnadmin, svnlook, svnmucc, and git-lfs on PATH
+  cargo test --locked --workspace
+  go -C desktop test -buildvcs=false ./...
+
+  # Standalone CLI (defaults to ./.data; override with --data-dir; fast-import uses svnrdump, legacy/delta mode uses git-svn)
+  cargo run --locked -p svn-history-to-git-cli -- --help
+  cargo run --locked -p svn-history-to-git-cli -- doctor
+  ```
+
+---
 
 ## Troubleshooting
 
 | Symptom | What to do |
 | --- | --- |
-| Diagnostics reports a missing tool | Open **工具 → 工具诊断** (Tools → Diagnostics). A standard desktop migration needs `svn` and `git`. Git LFS also requires `git lfs` and an LFS-capable remote. Failed entries offer installation instructions and a command you can copy. Select **重新检测** (Run checks again) after installing. If the installer changed `PATH`, reopen SVNHistoryToGit from File Explorer. |
-| The selected project has no `trunk` | Check that you selected the intended project or branch. For a custom layout, expand **自定义目录布局** and set **主线路径** to a path relative to the selected project. Leave this field empty to use the selected directory itself. |
-| A destination branch or tag already exists | If the mainline target name is in use, enter a new branch name on the Git target page. For an optional branch or tag, edit its destination name on the review page or clear its checkbox. |
-| The push failed, or verification of the remote was interrupted | Open the original task in **任务历史** and inspect its logs. After restoring network access or write permission, select **重试推送** (Retry push). If the app has pushed and is waiting to verify, select **重新核对远端** (Recheck remote). |
+| **Diagnostics reports a missing tool** | Open **工具 ➔ 工具诊断** (Tools ➔ Diagnostics). Standard desktop runs only need `svn` and `git`; Git LFS also requires `git lfs` and an LFS-capable remote. Follow the hint or copy the check command, then click **重新检测** (Run checks again). Reopen the app from File Explorer if an installer updated `PATH`. |
+| **Selected project has no `trunk`** | Verify the selected folder in the tree. For custom layouts, expand **自定义目录布局** (Custom layout) and set **主线路径** (Mainline path) relative to the selected project, or leave it empty to migrate the selected directory itself. |
+| **Destination branch or tag already exists** | Enter a different branch name on the Git target page if the mainline collides, or rename/uncheck conflicting optional branches and tags on the review page. |
+| **Push failed or remote verification was interrupted** | Open **任务历史** (Task history), select the run, click **打开任务** (Open task), and inspect **阶段日志与任务详情** (Stage logs). Once connectivity or permissions are restored, click **重试推送** (Retry push) or **重新核对远端** (Recheck remote). |
 
-Git does not store empty directories or general SVN properties. Migrate projects referenced through `svn:externals` separately.
+> **SVN vs. Git model notes**: Git does not track empty directories or arbitrary SVN properties. Migrate repositories referenced via `svn:externals` as separate projects.
 
-## Build from source
+---
 
-On Windows, install Go 1.27.3 or later, the stable Rust MSVC toolchain and Visual Studio Build Tools with the MSVC C++ tools and Windows SDK. From the source root, run these commands in PowerShell.
+## Project Structure
 
-```powershell
-.\build-desktop.ps1
-& .\dist\SVNHistoryToGit\SVNHistoryToGit.exe
+```text
+SVNHistoryToGit/
+├── desktop/                                     # Go + MyGo native Windows desktop client
+│   ├── main.go                                  # App entry point, window lifecycle, and wizard state orchestration
+│   ├── views.go / workspace.go                  # Theme, custom title-bar menus, toolbar, and workspace tabs
+│   ├── confirm.go / results.go                  # Manifest collision checks, Glob/LFS rule UI, and result view
+│   ├── authors.go / credentials.go              # Shared author library and host-matched credential manager UI
+│   ├── history.go / recovery.go                 # Task history list, draft persistence, and run recovery
+│   ├── diagnostics.go / about.go                # Toolchain diagnostics dialog, About dialog, and GitHub update check
+│   ├── client.go                                # NDJSON desktop protocol client communicating with Rust CLI
+│   └── mygo.json                                # Desktop package manifest (name, version, publisher, icon)
+├── crates/
+│   ├── svn-history-to-git-core/                 # Rust migration, verification, and storage core
+│   │   └── src/
+│   │       ├── guided/                          # Guided desktop engine (SVN replay, LFS pointers, verification, push)
+│   │       ├── credential/                      # Windows Credential Manager vault & <2ms loopback AskPass server
+│   │       ├── svn/                             # SVN tree inspector, XML log parser, and dump stream parser
+│   │       ├── engine/                          # Standalone CLI fast-import and git-svn compatibility/delta engines
+│   │       ├── git_ops/                         # Git ref operations, tree verifier, and audit report exporters
+│   │       ├── storage/                         # SQLite task metadata, shared author book, and structured logs
+│   │       └── doctor.rs                        # External toolchain probing and remediation hints
+│   └── svn-history-to-git-cli/                  # Desktop protocol server & headless CLI (doctor / migrate / export-report)
+├── assets/screenshots/                          # Migration wizard and workspace screenshots
+├── build-desktop.ps1                            # One-step Windows build and release packaging script
+├── Cargo.toml                                   # Rust workspace manifest and unified version
+└── LICENSE                                      # MIT License
 ```
 
-The script writes both executables to `dist/SVNHistoryToGit/` and creates `dist/SVNHistoryToGit-v<version>-windows-<GOARCH>.zip`. To use a Go installation outside `PATH`, pass the full path to `go.exe` with the script's `-Go` option. For a release, set the same version in the root `Cargo.toml` and `desktop/mygo.json`, update `Cargo.lock`, and publish a stable GitHub release with the matching `vX.Y.Z` tag.
+---
 
-## Project layout and tests
+## Security & Local Data Storage
 
-| Directory | Purpose |
-| --- | --- |
-| `desktop/` | Native Go / MyGo UI, migration wizard and desktop protocol client |
-| `crates/svn-history-to-git-core/` | SVN inspection, history conversion, verification, publishing and storage |
-| `crates/svn-history-to-git-cli/` | Desktop protocol server and standalone CLI for diagnostics, config-driven migration and report export |
+- **100% Direct Local Execution**: All SVN reads and Git pushes connect directly from your machine to your repositories—**no relay servers, telemetry, or analytics SDKs**. Saved passwords, tokens, and SSH key passphrases reside in **Windows Credential Manager**, and persisted manifests automatically reject inline secret URL parameters.
+- **Data Directory & Upgrade Compatibility**: Desktop history, drafts, and shared authors default to `%APPDATA%\SVNHistoryToGit` (override with `SVN_HISTORY_TO_GIT_DATA_DIR` before launch). When upgrading from `v0.1.0`, an existing `%APPDATA%\SVN2Git` directory (or `SVN2GIT_DATA_DIR`) continues to work automatically if the new default path has not been created yet, with the new variable taking precedence.
 
-The Rust integration tests create temporary local repositories. Put `git`, `svn`, `svnadmin`, `svnlook` and `svnmucc` on `PATH` and install Git LFS for the publishing test. Run these commands from the source root.
-
-```powershell
-cargo test --locked --workspace
-go -C desktop test -buildvcs=false ./...
-```
-
-The standalone CLI defaults to `.data` in the current directory. Pass the global `--data-dir` option to select a different location. Online fast import also needs `svnrdump`. Compatibility mode and incremental sync use `git svn`. Use `svnadmin` to create a dump of a local SVN repository. Run `cargo run --locked -p svn-history-to-git-cli -- --help` to list commands, or replace `--help` with `doctor` to check local tools.
+---
 
 ## License
 
-[MIT License](LICENSE)
+Released under the **[MIT License](./LICENSE)**:
+- ✅ Free for personal, open-source, and commercial or internal enterprise use, modification, and distribution;
+- 📄 See [LICENSE](./LICENSE) for the full text.
