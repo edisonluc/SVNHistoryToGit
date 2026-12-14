@@ -11,7 +11,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/Platform-Windows%20x64-0078D4?style=flat-square" alt="Windows x64" />
-  <a href="https://github.com/edisonluc/SVNHistoryToGit/releases/latest"><img src="https://img.shields.io/badge/Release-v0.2.1-4F46E5?style=flat-square" alt="Latest Release v0.2.1" /></a>
+  <a href="https://github.com/edisonluc/SVNHistoryToGit/tree/v0.3.0"><img src="https://img.shields.io/badge/Version-v0.3.0-584BC8?style=flat-square" alt="SVNHistoryToGit v0.3.0" /></a>
   <img src="https://img.shields.io/badge/UI-Go%20%2B%20MyGo-00ADD8?style=flat-square" alt="Go + MyGo" />
   <img src="https://img.shields.io/badge/Core-Rust%202021-DEA584?style=flat-square" alt="Rust Core" />
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-30D158?style=flat-square" alt="MIT License" /></a>
@@ -91,7 +91,7 @@ Migrating a long-lived **Subversion (SVN)** project to **Git** on Windows often 
    svn --version --quiet
    ```
    - If you use **TortoiseSVN**, enable **Command line client tools** in its installer and ensure its `bin` folder is on `PATH`. If you plan to enable Git LFS, also verify `git lfs version`.
-2. **Download & launch**: Grab the latest Windows x64 archive (for example `SVNHistoryToGit-v0.2.1-windows-amd64.zip`) from [GitHub Releases](https://github.com/edisonluc/SVNHistoryToGit/releases). Extract it, keep `SVNHistoryToGit.exe` and `svn-history-to-git-cli.exe` in the same folder, and double-click **`SVNHistoryToGit.exe`**.
+2. **Download and launch.** Get the Windows x64 archive from [GitHub Releases](https://github.com/edisonluc/SVNHistoryToGit/releases). To produce `SVNHistoryToGit-v0.3.0-windows-amd64.zip` locally, build the `v0.3.0` tag using the instructions below. Extract the archive, keep `SVNHistoryToGit.exe` and `svn-history-to-git-cli.exe` in the same folder, and double-click **`SVNHistoryToGit.exe`**.
 
 ### 2. Walk Through a Four-Step Migration
 

@@ -11,7 +11,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/Platform-Windows%20x64-0078D4?style=flat-square" alt="Windows x64" />
-  <a href="https://github.com/edisonluc/SVNHistoryToGit/releases/latest"><img src="https://img.shields.io/badge/Release-v0.2.1-4F46E5?style=flat-square" alt="Latest Release v0.2.1" /></a>
+  <a href="https://github.com/edisonluc/SVNHistoryToGit/tree/v0.3.0"><img src="https://img.shields.io/badge/Version-v0.3.0-584BC8?style=flat-square" alt="SVNHistoryToGit v0.3.0" /></a>
   <img src="https://img.shields.io/badge/UI-Go%20%2B%20MyGo-00ADD8?style=flat-square" alt="Go + MyGo" />
   <img src="https://img.shields.io/badge/Core-Rust%202021-DEA584?style=flat-square" alt="Rust Core" />
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-30D158?style=flat-square" alt="MIT License" /></a>
@@ -91,7 +91,7 @@
    svn --version --quiet
    ```
    - 若已安装 **TortoiseSVN**，可在其安装程序中勾选 **Command line client tools** 并确认 `bin` 目录已加入 `PATH`；若需启用 Git LFS，请同时确认 `git lfs version` 可用。
-2. **下载并启动桌面端**：前往 [GitHub Releases](https://github.com/edisonluc/SVNHistoryToGit/releases) 下载最新正式版压缩包（例如 `SVNHistoryToGit-v0.2.1-windows-amd64.zip`）。解压后保持 `SVNHistoryToGit.exe` 与 `svn-history-to-git-cli.exe` 在同一文件夹内，双击 **`SVNHistoryToGit.exe`** 即可启动。
+2. **下载并启动桌面端**。前往 [GitHub Releases](https://github.com/edisonluc/SVNHistoryToGit/releases) 下载 Windows x64 压缩包。如需自行生成 `SVNHistoryToGit-v0.3.0-windows-amd64.zip`，请按下文的源码编译步骤构建 `v0.3.0` 标签。解压后保持 `SVNHistoryToGit.exe` 与 `svn-history-to-git-cli.exe` 在同一文件夹内，双击 **`SVNHistoryToGit.exe`** 即可启动。
 
 ### 2. 跟着四步向导完成一次迁移
 
