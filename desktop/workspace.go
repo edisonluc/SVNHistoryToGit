@@ -6,9 +6,14 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-const sidebarWidth float32 = 240
+const (
+	titleBarHeight         = 44
+	sidebarWidth   float32 = 216
+	listWidth      float32 = 212
+	compactWidth           = 800
+)
 
-var workspaceTabs = []struct {
+var workspaces = []struct {
 	id, name string
 	icon     *ui.SVG
 }{
@@ -20,22 +25,14 @@ func (a *app) openLibrary(page string) {
 	if a.library == "credentials" && page != a.library {
 		a.discardCredentialEditor()
 	}
-	a.historyOpen = false
 	a.library = page
 	a.problem, a.msg = "", ""
 }
 
 func (a *app) leaveLibrary() { a.openLibrary("") }
 
-func (a *app) currentWorkspace() string {
-	if a.historyOpen {
-		return "history"
-	}
-	return a.library
-}
-
 func (a *app) switchWorkspace(page string) {
-	if a.busy != "" || page == a.currentWorkspace() {
+	if a.busy != "" || page == a.library {
 		return
 	}
 	switch page {
@@ -44,8 +41,7 @@ func (a *app) switchWorkspace(page string) {
 	case "credentials":
 		a.openCredentials()
 	case "history":
-		a.leaveLibrary()
-		a.historyOpen = true
+		a.openLibrary("history")
 		a.loadHistory()
 	default:
 		a.leaveLibrary()
@@ -64,135 +60,150 @@ func (a *app) newMigration() {
 	a.reset()
 }
 
-func (a *app) workspaceMenu(c *ui.Context, small bool) {
-	bar := c.TitleBar()
-	ui.Row(c).FillWidth().Height(32).Shrink(0).AlignItems(ui.Center).Gap(2).
-		Padding(0, 10+bar.Right, 0, 10+bar.Left).Background(theme.Surface).
-		BorderWidth(0, 0, 1, 0).BorderColor(line).DragWindow().KeepFocus().Role(ui.RoleMenuBar).Children(func() {
-		ui.Image(c, appIconImage).Size(17, 17).Margin(0, 6, 0, 0)
-		menu := func(name string, items func(*ui.Menu)) {
-			b := ui.ButtonBase(c.Key(name)).Label(name).Height(24).Padding(0, 8).Center().Radius(4).Cursor(ui.CursorPointer)
-			if b.Hovered() {
-				b.Background(theme.SurfaceHover)
-			}
-			b.Children(func() { ui.Text(c, name).FontSize(13) })
-			b.PopoverMenuButton(items)
+// In compact windows the same destinations move to the title bar. The list in
+// a library is independent of this navigation and remains usable when collapsed.
+func (a *app) navigation(c *ui.Context, compact bool) {
+	entry := func(label string, icon *ui.SVG, active bool, action func()) {
+		b := ui.ButtonBase(c.Key(label)).Label(label).Radius(8).Cursor(ui.CursorPointer).
+			AccessSelected(active).Disabled(a.busy != "").OnClick(action).
+			Row().AlignItems(ui.Center)
+		if compact {
+			b.Size(30, 30).Justify(ui.Center).Tooltip(label)
+		} else {
+			b.FillWidth().Height(35).Padding(0, 11).Gap(10).Justify(ui.Start)
 		}
-		menu("文件", func(m *ui.Menu) {
-			if m.Item("新建迁移").Disabled(a.busy != "").Chosen() {
-				a.newMigration()
-			}
-			if m.Item("返回迁移").Disabled(a.currentWorkspace() == "" || a.busy != "").Chosen() {
-				a.switchWorkspace("")
+		if active {
+			b.Background(theme.SurfacePressed)
+		} else if b.Hovered() {
+			b.Background(theme.SurfaceHover)
+		}
+		b.Children(func() {
+			ui.Icon(c, icon).Size(16, 16).TextColor(ink)
+			if !compact {
+				text := label
+				if label == "迁移" {
+					text = "当前迁移"
+				}
+				ui.Text(c, text).FontSize(13).TextColor(ink)
 			}
 		})
-		menu("视图", func(m *ui.Menu) {
-			for _, item := range workspaceTabs {
-				if m.Item(item.name).Checked(item.id == a.currentWorkspace()).Disabled(a.busy != "").Chosen() {
-					a.switchWorkspace(item.id)
+	}
+	entry("新建迁移", glyphPlus, false, a.newMigration)
+	for _, item := range workspaces {
+		entry(item.name, item.icon, item.id == a.library, func() { a.switchWorkspace(item.id) })
+	}
+}
+
+func (a *app) titleBar(c *ui.Context, small bool) {
+	bar := c.TitleBar()
+	ui.Row(c).FillWidth().Height(titleBarHeight).Shrink(0).AlignItems(ui.Center).Gap(4).
+		Padding(0, 8+bar.Right, 0, 12+bar.Left).DragWindow().KeepFocus().Children(func() {
+		if !small {
+			ui.Row(c).Width(sidebarWidth - 20).AlignItems(ui.Center).Gap(8).Children(func() {
+				ui.Image(c, appIconImage).Size(20, 20)
+				ui.Text(c, product.Name).FontSize(13).Bold()
+				ui.Spacer(c)
+				b := ui.ButtonBase(c.Key("sidebar")).Label("切换侧栏").Tooltip("切换侧栏").
+					Size(28, 28).Radius(7).Center().Cursor(ui.CursorPointer).OnClick(func() { a.sidebarHidden = !a.sidebarHidden })
+				if b.Hovered() {
+					b.Background(theme.SurfacePressed)
+				}
+				b.Children(func() { ui.Icon(c, glyphSidebar).Size(16, 16).TextColor(muted) })
+			})
+		}
+		if small || a.sidebarHidden {
+			a.navigation(c, true)
+		} else {
+			for _, page := range workspaces {
+				if page.id == a.library {
+					ui.Text(c, page.name).FontSize(13).TextColor(muted).Margin(0, 0, 0, 14)
+					break
 				}
 			}
-			m.Separator()
-			if m.Item("显示侧栏").Checked(!a.sidebarHidden && !small).Disabled(small).Chosen() {
-				a.sidebarHidden = !a.sidebarHidden
+			if a.library == "" {
+				ui.Text(c, "/").TextColor(muted).Margin(0, 4)
+				title := "新建迁移"
+				if a.d.Step == 3 {
+					title = historyName(a.job)
+					if title == "" {
+						title = "当前任务"
+					}
+				} else if a.d.Project != "" {
+					title = historyName(job{Title: a.d.Project})
+				}
+				ui.Text(c, title).FontSize(13).MinWidth(0).SingleLine()
 			}
-		})
-		menu("工具", func(m *ui.Menu) {
+		}
+		ui.Spacer(c)
+		b := ui.ButtonBase(c.Key("more")).Label("帮助").Tooltip("更多操作与帮助").
+			Size(30, 28).Radius(7).Cursor(ui.CursorPointer).Center()
+		if b.Hovered() {
+			b.Background(theme.SurfaceHover)
+		}
+		b.Children(func() { ui.Icon(c, glyphMore).Size(18, 18).TextColor(ink) })
+		b.PopoverMenuButton(func(m *ui.Menu) {
 			if m.Item("工具诊断").Disabled(a.busy != "").Chosen() {
 				a.diagnose()
 			}
-		})
-		menu("帮助", func(m *ui.Menu) {
 			if m.Item("关于 " + product.Name).Chosen() {
-				a.about.open = true
-			}
-			if m.Item("检查更新").Disabled(a.about.checking).Chosen() {
-				a.about.open = true
-				a.checkForUpdates()
+				a.aboutOpen = true
 			}
 		})
-		ui.Spacer(c)
-		ui.Text(c, product.Name+" v"+product.Version).FontSize(12).TextColor(muted).SingleLine()
 	})
 }
 
-func toolbarAction(c *ui.Context, icon *ui.SVG, label string, selected, disabled bool, action func()) {
-	b := ui.ButtonBase(c.Key(label)).Size(28, 28).Center().Radius(6).
-		Label(label).Tooltip(label).Cursor(ui.CursorPointer).Disabled(disabled).OnClick(action)
-	if selected || b.Hovered() {
-		b.Background(theme.SurfacePressed)
-	}
-	b.Children(func() { ui.Icon(c, icon).FontSize(16).TextColor(ink) })
+func (a *app) sidebar(c *ui.Context) {
+	ui.Column(c).Width(sidebarWidth).Shrink(0).Gap(2).Padding(0, 10, 0, 10).Children(func() {
+		a.navigation(c, false)
+		if a.library == "history" {
+			ui.Spacer(c)
+		} else {
+			a.recentTasks(c)
+		}
+		b := ui.ButtonBase(c.Key("diagnose")).Label("工具诊断").Disabled(a.busy != "").
+			FillWidth().Height(34).Padding(0, 11).Radius(8).Row().AlignItems(ui.Center).
+			Justify(ui.Start).Gap(10).Cursor(ui.CursorPointer).OnClick(a.diagnose)
+		if b.Hovered() {
+			b.Background(theme.SurfaceHover)
+		}
+		b.Children(func() {
+			ui.Icon(c, glyphTools).Size(16, 16).TextColor(muted)
+			ui.Text(c, "工具诊断").FontSize(13)
+		})
+	})
 }
 
-func (a *app) workspaceBar(c *ui.Context, small bool) {
-	a.workspaceMenu(c, small)
-	page := a.currentWorkspace()
-	ui.Toolbar(c, func() {
-		if !small {
-			toolbarAction(c, glyphSidebar, "切换侧栏", !a.sidebarHidden, false, func() { a.sidebarHidden = !a.sidebarHidden })
-		}
-		toolbarAction(c, glyphPlus, "新建迁移", false, a.busy != "", a.newMigration)
-		toolbarAction(c, glyphFolder, "返回迁移", false, a.busy != "" || page == "", func() { a.switchWorkspace("") })
-		ui.Box(c).Width(1).Height(18).Background(line).Margin(0, 5)
-		toolbarAction(c, glyphHistory, "查看任务历史", page == "history", a.busy != "", func() { a.switchWorkspace("history") })
-		toolbarAction(c, glyphUser, "管理作者", page == "authors", a.busy != "", func() { a.switchWorkspace("authors") })
-		toolbarAction(c, glyphKey, "管理凭据", page == "credentials", a.busy != "", func() { a.switchWorkspace("credentials") })
-		ui.Spacer(c)
-		toolbarAction(c, glyphTools, "工具诊断", false, a.busy != "", a.diagnose)
-	}).Height(45).Shrink(0).FillWidth().Padding(8, 10).Gap(4).Background(theme.Surface).BorderWidth(0, 0, 1, 0).BorderColor(line)
-	ui.Row(c).FillWidth().Height(35).Shrink(0).AlignItems(ui.Stretch).Background(theme.Surface).
-		BorderWidth(0, 0, 1, 0).BorderColor(line).Children(func() {
-		if !small && !a.sidebarHidden {
-			section, count := "迁移流程", ""
-			switch page {
-			case "authors":
-				section, count = "作者列表", fmt.Sprintf("%d 位", len(a.authorBook))
-			case "credentials":
-				section, count = "凭据列表", fmt.Sprintf("%d 条", len(a.credentialPage.profiles))
-			case "history":
-				section, count = "历史记录", fmt.Sprintf("%d 项", len(a.history))
-			}
-			ui.Row(c).Width(sidebarWidth).Shrink(0).AlignItems(ui.Center).Padding(0, 10).Background(canvas).BorderWidth(0, 1, 0, 0).BorderColor(line).Children(func() {
-				ui.Box(c).Height(30).Center().Padding(0, 6).BorderWidth(0, 0, 2, 0).BorderColor(accent).Children(func() { ui.Text(c, section).FontSize(12) })
-				ui.Spacer(c)
-				if count != "" {
-					ui.Text(c, count).FontSize(11).TextColor(muted)
+func (a *app) recentTasks(c *ui.Context) {
+	ui.Scroll(c.Key("recents")).MinHeight(0).Grow(1).Children(func() {
+		ui.Column(c).FillWidth().Gap(2).Padding(20, 0, 6, 0).Disabled(a.busy != "").Children(func() {
+			ui.Text(c, "最近任务").TextColor(muted).FontSize(12).Margin(0, 10, 5, 10)
+			if len(a.history) == 0 {
+				text := "暂无最近任务"
+				if a.historyLoading {
+					text = "正在读取…"
+				} else if a.historyErr != "" {
+					text = "请到任务历史重新读取"
 				}
-			})
-		}
-		for _, item := range workspaceTabs {
-			active := item.id == page
-			b := ui.ButtonBase(c.Key(item.id)).Label(item.name).Tooltip(item.name).AccessSelected(active).Cursor(ui.CursorPointer).
-				Disabled(a.busy != "").OnClick(func() { a.switchWorkspace(item.id) }).
-				Row().AlignItems(ui.Center).Justify(ui.Center).Gap(6).Padding(0, 12).BorderWidth(0, 1, 0, 0).BorderColor(line)
-			if active {
-				b.Background(paper)
-			} else if b.Hovered() {
-				b.Background(theme.SurfaceHover)
+				ui.Text(c, text).TextColor(muted).FontSize(12).Margin(4, 10)
 			}
-			b.Children(func() {
-				col := muted
-				if active {
-					col = ink
-				}
-				ui.Icon(c, item.icon).FontSize(14).TextColor(col)
-				ui.Text(c, item.name).SingleLine().FontSize(13).TextColor(col)
-			})
-			if active {
-				b.DrawOver(func(p *ui.Painter, r ui.Rect) { p.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - 2, W: r.W, H: 2}, accent, 0) })
+			for _, j := range a.history[:min(len(a.history), 5)] {
+				name := historyName(j)
+				recordRow(c, j.ID, "预览 "+name, name, historyStage(j), glyphFolder, false, func() {
+					a.openLibrary("history")
+					a.historySelection = j.ID
+				})
 			}
-		}
+		})
 	})
 }
 
 func (a *app) libraryView(c *ui.Context, small bool) {
-	ui.Column(c.Key(a.currentWorkspace())).FillWidth().Grow(1).MinHeight(0).Children(func() {
+	ui.Column(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
 		if a.busy != "" || a.problem != "" || a.msg != "" {
 			ui.Column(c).FillWidth().Padding(5, 14).Gap(3).Children(func() { a.feedback(c) })
 		}
 		ui.Column(c).FillWidth().Grow(1).MinHeight(0).Disabled(a.busy != "").DimDisabled(false).Children(func() {
-			switch a.currentWorkspace() {
+			switch a.library {
 			case "authors":
 				a.authorsLibraryView(c, small)
 			case "credentials":
@@ -205,23 +216,38 @@ func (a *app) libraryView(c *ui.Context, small bool) {
 }
 
 func (a *app) libraryPanes(c *ui.Context, small, editing bool, list, detail func()) {
-	ui.Row(c).FillWidth().Grow(1).MinHeight(0).AlignItems(ui.Stretch).Background(paper).Children(func() {
-		if small && !editing || !small && !a.sidebarHidden {
-			side := ui.Scroll(c.Key("list")).MinHeight(0).MinWidth(0).Background(canvas)
+	ui.Row(c).FillWidth().Grow(1).MinHeight(0).AlignItems(ui.Stretch).Gap(8).Children(func() {
+		if !small || !editing {
+			side := sheet(c).Clip()
 			if small {
 				side.Grow(1)
 			} else {
-				side.Width(sidebarWidth).Shrink(0).BorderWidth(0, 1, 0, 0).BorderColor(line)
+				side.Width(listWidth).Shrink(0)
 			}
-			side.Children(func() { ui.Column(c).FillWidth().Justify(ui.Start).Padding(10, 8).Gap(7).Children(list) })
+			side.Children(func() {
+				section, count := "历史记录", len(a.history)
+				switch a.library {
+				case "authors":
+					section, count = "作者列表", len(a.authorBook)
+				case "credentials":
+					section, count = "凭据列表", len(a.credentialPage.profiles)
+				}
+				ui.Row(c).Height(42).Shrink(0).FillWidth().AlignItems(ui.Center).Padding(0, 14).
+					BorderWidth(0, 0, 1, 0).BorderColor(line).Children(func() {
+					ui.Text(c, section).FontSize(13).Bold()
+					ui.Spacer(c)
+					ui.Text(c, fmt.Sprint(count)).FontSize(12).TextColor(muted)
+				})
+				ui.Scroll(c.Key("list")).MinHeight(0).Grow(1).FillWidth().Children(func() {
+					ui.Column(c).FillWidth().Padding(10, 8).Gap(6).Justify(ui.Start).Children(list)
+				})
+			})
 		}
 		if !small || editing {
-			inset := float32(24)
-			if small {
-				inset = 16
-			}
-			ui.Scroll(c.Key("detail")).Basis(0).Grow(1).MinWidth(0).MinHeight(0).Children(func() {
-				ui.Column(c).FillWidth().MaxWidth(920).AlignSelf(ui.Start).Justify(ui.Start).Padding(inset).Gap(12).Children(detail)
+			sheet(c).Clip().Basis(0).Grow(1).Children(func() {
+				ui.Scroll(c.Key("detail")).Fill().MinHeight(0).Children(func() {
+					ui.Column(c).FillWidth().MaxWidth(920).AlignSelf(ui.Start).Justify(ui.Start).Padding(18).Gap(12).Children(detail)
+				})
 			})
 		}
 	})
@@ -229,7 +255,7 @@ func (a *app) libraryPanes(c *ui.Context, small, editing bool, list, detail func
 
 func (a *app) statusBar(c *ui.Context) {
 	var status, detail string
-	switch a.currentWorkspace() {
+	switch a.library {
 	case "authors":
 		status, detail = "作者库", "共享作者映射"
 	case "credentials":
@@ -239,6 +265,9 @@ func (a *app) statusBar(c *ui.Context) {
 	default:
 		status = steps[a.d.Step]
 		if a.d.Step == 3 {
+			if len(a.job.Legacy) == 0 {
+				status = resultTitle(a.job, a.running)
+			}
 			if m := a.job.Manifest; m.Revision > 0 {
 				detail = fmt.Sprintf("r%d", m.Revision)
 				for _, ref := range m.Refs {
@@ -261,7 +290,7 @@ func (a *app) statusBar(c *ui.Context) {
 		status = a.busy + "…"
 	}
 	ui.Row(c).FillWidth().Height(26).Shrink(0).AlignItems(ui.Center).Gap(10).Padding(0, 10).
-		Background(theme.Surface).BorderWidth(1, 0, 0, 0).BorderColor(line).Children(func() {
+		Background(canvas).Children(func() {
 		ui.Text(c, status).FontSize(11).TextColor(muted).SingleLine()
 		ui.Spacer(c)
 		if detail != "" {

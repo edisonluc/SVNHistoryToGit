@@ -40,35 +40,42 @@ type credentialProfile struct {
 }
 type toolStatus struct {
 	Name, Status, Version, Hint, Detail string
-	Available           bool
-	Purpose             string `json:"required_for"`
+	Available                           bool
+	Purpose                             string `json:"required_for"`
 }
 type app struct {
-	about aboutDialog
-	sidebarHidden bool
-	library                                                                   string
-	authorsPage                                                               authorLibrary
-	credentialPage                                                            credentialLibrary
-	lastAnnouncedStage                                                        string
-	doctorOpen, doctorMore                                                    bool
-	doctorErr, doctorNotice                                                   string
-	tools                                                                     []toolStatus
-	d                                                                         draft
-	stored                                                                    *draft
-	engine                                                                    cli
-	win                                                                       *mygo.Window
-	tree                                                                      *directory
-	svnAuth, gitAuth                                                          authForm
-	custom, advanced, branchesOpen, tagsOpen, rulesOpen, authorsOpen, logOpen bool
-	branchFilter, tagFilter                                                   string
-	busy, msg, problem                                                        string
-	historyOpen, historyLoading, closePrompt, newPrompt, closing              bool
-	historyErr, historySelection                                              string
-	history                                                                   []job
-	job                                                                       job
-	logs                                                                      []string
-	running, frozen                                                           bool
-	authorBook                                                                []author
+	engine                          cli
+	win                             *mygo.Window
+	busy, msg, problem              string
+	sidebarHidden, aboutOpen        bool
+	closePrompt, newPrompt, closing bool
+
+	// Navigation and library selections are independent of the active draft.
+	library                      string
+	authorsPage                  authorLibrary
+	authorBook                   []author
+	credentialPage               credentialLibrary
+	history                      []job
+	historyLoading               bool
+	historyErr, historySelection string
+
+	doctorOpen, doctorMore  bool
+	doctorErr, doctorNotice string
+	tools                   []toolStatus
+
+	d                                   draft
+	stored                              *draft
+	tree                                *directory
+	svnAuth, gitAuth                    authForm
+	custom, frozen                      bool
+	confirmTab                          int
+	branchesOpen, tagsOpen, authorsOpen bool
+	branchFilter, tagFilter             string
+
+	job                job
+	logs               []string
+	running, logOpen   bool
+	lastAnnouncedStage string
 }
 
 func (a *app) draftPath() string { return filepath.Join(a.engine.dir, "wizard-draft.json") }
@@ -86,7 +93,7 @@ func (a *app) persist() bool {
 	return true
 }
 func (a *app) reset() {
-	a.historyOpen = false
+	a.confirmTab = confirmList
 	a.library = ""
 	a.authorsPage = authorLibrary{}
 	a.discardCredentialEditor()
@@ -96,7 +103,6 @@ func (a *app) reset() {
 	a.logs = nil
 	a.frozen = false
 	a.custom = false
-	a.advanced = false
 	a.svnAuth = authForm{}
 	a.gitAuth = authForm{}
 	a.msg = ""
@@ -105,11 +111,13 @@ func (a *app) reset() {
 	a.tagFilter = ""
 	a.branchesOpen = true
 	a.tagsOpen = true
-	a.rulesOpen = false
 	a.authorsOpen = false
 	a.logOpen = false
 }
 func (a *app) navigate(step int) {
+	if step == 2 && a.d.Step != step {
+		a.confirmTab = confirmList
+	}
 	a.d.Step = step
 	a.msg = ""
 	a.problem = ""
@@ -165,7 +173,6 @@ func (a *app) loadJob(id string) {
 			a.leaveLibrary()
 			a.job = j
 			a.d.Step = 3
-			a.historyOpen = false
 			a.logOpen = false
 			a.logs = j.Logs
 			a.svnAuth = authForm{}
@@ -290,11 +297,19 @@ func (a *app) checkRemote() {
 		return
 	}
 	r := authRequest("remote", "remote", a.d.Remote, "git_credential_id", a.d.GitID)
-	r["target_branch"] = a.d.Main
+	remote, branch := a.d.Remote, a.d.Main
+	r["target_branch"] = branch
+	r["allow_mainline_merge"] = true
 	var reply struct {
+		Base     string   `json:"mainline_base"`
 		Existing []string `json:"existing_refs"`
 	}
 	a.start("检查目标分支", func() error { return a.engine.call(r, &reply, nil) }, func(err error) {
+		if a.d.Remote != remote || a.d.Main != branch {
+			a.d.RemoteOK = false
+			return
+		}
+		a.d.mainlineBase = reply.Base
 		a.d.RemoteOK = err == nil && reply.Existing != nil
 		a.d.remoteRefs = reply.Existing
 		if err != nil {
@@ -337,7 +352,7 @@ func main() {
 	mygo.App.WhenReady(func() {
 		a.win = mygo.NewWindow(mygo.WindowOptions{
 			Title: product.Name + " v" + product.Version + " · 仓库迁移", Width: 1100, Height: 810, MinWidth: 480, MinHeight: 440,
-			TitleBarStyle: mygo.TitleBarHidden, TitleBarHeight: 32, Content: ui.View(a.view),
+			TitleBarStyle: mygo.TitleBarHidden, TitleBarHeight: titleBarHeight, Content: ui.View(a.view),
 		})
 		if err := a.win.SetIcon(appIconPNG); err != nil {
 			log.Printf("设置窗口图标失败: %v", err)

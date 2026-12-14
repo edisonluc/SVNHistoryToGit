@@ -10,7 +10,7 @@ import (
 func TestHistoryPreviewPreservesDraftAndAdaptsToNarrowWindow(t *testing.T) {
 	a := testApp(t)
 	a.d.Step, a.d.Main = 1, "release"
-	a.historyOpen = true
+	a.openLibrary("history")
 	a.history = []job{
 		{ID: "first-job", Title: "https://svn.example.org/team/平台", Stage: "completed", Manifest: manifest{Remote: "https://git.example.org/team/platform", Revision: 17, Refs: []scopeRef{{Kind: "trunk", Name: "release"}}}},
 		{ID: "legacy:7", Title: "归档迁移", Stage: "failed", Message: "历史校验停止"},
@@ -39,7 +39,7 @@ func TestHistoryPreviewPreservesDraftAndAdaptsToNarrowWindow(t *testing.T) {
 
 func TestEmptyHistoryAndLoadingAreDistinct(t *testing.T) {
 	a := testApp(t)
-	a.historyOpen = true
+	a.openLibrary("history")
 	tt := ui.NewTester(a.view, 1024, 700)
 	if !tt.HasText("暂无迁移记录") {
 		t.Fatal(tt.Texts())
@@ -59,7 +59,7 @@ func TestEmptyHistoryAndLoadingAreDistinct(t *testing.T) {
 
 func TestHistoryOnlyShowsSafeRepositoryMetadata(t *testing.T) {
 	a := testApp(t)
-	a.historyOpen = true
+	a.openLibrary("history")
 	a.history = []job{{ID: "old-record", Title: "https://person:private@svn.example.org/a",
 		Message:  "连接 https://person:private@git.example.org/b 失败",
 		Manifest: manifest{Remote: "https://git.example.org/repo?access_token=private"}}}

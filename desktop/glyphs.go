@@ -8,6 +8,7 @@ func lineGlyph(shapes string) *ui.SVG {
 }
 
 var (
+	glyphMore    = lineGlyph(`<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>`)
 	glyphBranch  = lineGlyph(`<circle cx="6.5" cy="5" r="2.5"/><circle cx="6.5" cy="19" r="2.5"/><circle cx="18" cy="6.5" r="2.5"/><path d="M6.5 7.5v9M7 15c6 0 11-1.8 11-6"/>`)
 	glyphUser    = lineGlyph(`<circle cx="10" cy="8" r="3.5"/><path d="M3.5 20v-1.5a6.5 6.5 0 0 1 13 0V20M16 4.8a3.4 3.4 0 0 1 0 6.5M18.5 14.7a5.5 5.5 0 0 1 2.5 4.6"/>`)
 	glyphKey     = lineGlyph(`<circle cx="8" cy="8" r="4.7"/><path d="m11.5 11.5 8 8h2v-3h-2v-2h-2l-3.4-3.4"/><circle cx="7" cy="7" r=".8"/>`)
