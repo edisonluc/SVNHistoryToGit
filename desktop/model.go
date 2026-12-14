@@ -36,6 +36,7 @@ type manifest struct {
 	UUID         string     `json:"uuid"`
 	Revision     int64      `json:"revision"`
 	Remote       string     `json:"remote"`
+	MainlineBase string     `json:"mainline_base,omitempty"`
 	Web          string     `json:"web_url"`
 	Refs         []scopeRef `json:"refs"`
 	SVNID        string     `json:"svn_credential_id,omitempty"`
@@ -69,6 +70,7 @@ type draft struct {
 	Options                                 []option
 	Authors                                 []author
 	RemoteOK                                bool
+	mainlineBase                            string   // Confirmed remote tip, refreshed with remoteRefs.
 	remoteRefs                              []string // Sorted names from the most recent remote check.
 	ExcludeEnabled, LFSEnabled              bool
 	Exclusions, LFSSize                     string
@@ -134,6 +136,9 @@ func (d *draft) manifest() manifest {
 	}
 	i := d.Source
 	m := manifest{URL: i.URL, UUID: i.UUID, Revision: i.Revision, Remote: strings.TrimSpace(d.Remote), Web: strings.TrimSpace(d.Web), SVNID: d.SVNID, GitID: d.GitID, Authors: append([]author(nil), d.Authors...), Refs: []scopeRef{{i.Trunk, "trunk", d.Main}}}
+	if d.RemoteOK {
+		m.MainlineBase = d.mainlineBase
+	}
 	m.ExcludeGlobs, m.LFSThreshold, _ = d.fileRules()
 	for _, o := range d.Options {
 		if o.Selected {
@@ -167,11 +172,11 @@ func remoteConflict(name string, existing []string) string {
 	return ""
 }
 
-func refErrors(refs []scopeRef, existing []string) map[int]string {
+func (m manifest) refErrors(existing []string) map[int]string {
 	problems := map[int]string{}
 	seen := map[string]int{}
 	paths := map[string]int{}
-	for i, r := range refs {
+	for i, r := range m.Refs {
 		if j, ok := paths[r.Path]; ok {
 			problems[i] = "来源路径重复，请移除一项"
 			problems[j] = problems[i]
@@ -182,7 +187,7 @@ func refErrors(refs []scopeRef, existing []string) map[int]string {
 			continue
 		}
 		key := r.fullRef()
-		if conflict := remoteConflict(key, existing); conflict != "" {
+		if conflict := remoteConflict(key, existing); conflict != "" && !(r.Kind == "trunk" && conflict == key && m.MainlineBase != "") {
 			problems[i] = "远端已有 " + conflict + "，请更换目标名称"
 		}
 		if j, ok := seen[key]; ok {

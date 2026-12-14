@@ -385,9 +385,31 @@ func TestEditFailedJobMakesNewDraftBeforePublication(t *testing.T) {
 	}
 }
 
+func TestConfirmationMergesOnlyTheCheckedMainline(t *testing.T) {
+	a := testApp(t)
+	sampleSource(a)
+	a.d.mainlineBase = strings.Repeat("a", 40)
+	a.d.remoteRefs = []string{"refs/heads/main", "refs/heads/release"}
+	m := a.d.manifest()
+	if m.MainlineBase != a.d.mainlineBase || len(m.refErrors(a.d.remoteRefs)) != 0 {
+		t.Fatal(m)
+	}
+	tt := ui.NewTester(a.view, 1100, 1000)
+	if !tt.HasText("目标 · 合并到已有 Git 分支  /  main") {
+		t.Fatal(tt.Texts())
+	}
+	if err := tt.Click("branches/release"); err != nil {
+		t.Fatal(err)
+	}
+	m = a.d.manifest()
+	if m.refErrors(a.d.remoteRefs)[1] == "" {
+		t.Fatal("existing optional branch must still conflict")
+	}
+}
+
 func TestRefConflictsUseGitNamespaces(t *testing.T) {
 	refs := []scopeRef{{"trunk", "trunk", "release"}, {"branches/test", "branch", "release/next"}, {"tags/test", "tag", "release"}, {"branches/bad", "branch", "old..new"}}
-	problems := refErrors(refs, nil)
+	problems := (manifest{Refs: refs}).refErrors(nil)
 	if len(problems) != 3 || problems[0] == "" || problems[1] == "" || problems[3] == "" {
 		t.Fatal(problems)
 	}

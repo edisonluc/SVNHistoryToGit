@@ -165,7 +165,24 @@ async fn deliver(storage: &Storage, job: &mut Job, progress: Progress<'_>) -> Re
         storage.save_guided(job)?;
         progress(&job.stage, &job.message);
         let targets: Vec<_> = job.manifest.refs.iter().map(|r| r.full_ref()).collect();
-        publish::check_targets(&job.manifest.remote, &targets, &env).await?;
+        let mainline = job
+            .manifest
+            .refs
+            .iter()
+            .find(|r| r.kind == "trunk")
+            .ok_or_else(|| invalid("清单须包含一条主线"))?
+            .full_ref();
+        let base = job.manifest.mainline_base.as_deref();
+        let (_, actual) = publish::check_targets(
+            &job.manifest.remote,
+            &targets,
+            &env,
+            base.map(|_| mainline.as_str()),
+        )
+        .await?;
+        if actual.as_deref() != base {
+            return Err(invalid(format!("{mainline} 已变化，请重新检查 Git 目标")));
+        }
         let secret = credential(storage, job.manifest.svn_credential_id.as_deref(), true)?;
         let info = source::info(
             &job.manifest.svn_url,
@@ -203,7 +220,7 @@ async fn deliver(storage: &Storage, job: &mut Job, progress: Progress<'_>) -> Re
         )
         .await;
         job.stage = stage.into_inner().expect("conversion stage lock");
-        let verified = verified?;
+        let mut verified = verified?;
         let mut expected: Vec<_> = job.manifest.refs.iter().map(|r| r.full_ref()).collect();
         let mut actual: Vec<_> = verified.iter().map(|r| r.full_ref.clone()).collect();
         expected.sort();
@@ -231,6 +248,14 @@ async fn deliver(storage: &Storage, job: &mut Job, progress: Progress<'_>) -> Re
             .trim()
             .parse()
             .map_err(|_| invalid("未能读取已核验的提交数"))?;
+        if let Some(base) = base {
+            let item = verified
+                .iter_mut()
+                .find(|r| r.full_ref == mainline)
+                .ok_or_else(|| invalid("缺少已核验的主线"))?;
+            progress("verify", &format!("正在合并 SVN 主线到 {mainline}"));
+            publish::merge_mainline(&job.manifest.remote, &job.workdir, &env, item, base).await?;
+        }
         job.verified = verified;
         job.stage = "push".into();
         job.message = "本地核验通过，准备发布".into();
@@ -315,6 +340,7 @@ mod tests {
             commit_oid: oid,
             files: 0,
             revisions: 1,
+            merge: None,
         });
         job.publication_started = true;
         job.stage = "remote_verify".into();

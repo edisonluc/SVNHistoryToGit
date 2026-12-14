@@ -1,8 +1,6 @@
 package main
 
 import (
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -10,76 +8,33 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func TestReleaseCheck(t *testing.T) {
-	for _, tc := range []struct {
-		name           string
-		status         int
-		body, latest   string
-		newer, wantErr bool
-	}{
-		{"numeric ordering", 200, `{"tag_name":"v0.10.0"}`, "v0.10.0", true, false},
-		{"equal without prefix", 200, `{"tag_name":"0.2.0"}`, "v0.2.0", false, false},
-		{"older", 200, `{"tag_name":"v0.1.9"}`, "v0.1.9", false, false},
-		{"build metadata", 200, `{"tag_name":"v0.2.0+build.2"}`, "v0.2.0+build.2", false, false},
-		{"prerelease", 200, `{"tag_name":"v1.0.0-rc.1","prerelease":true}`, "", false, false},
-		{"no public release", 404, "", "", false, false},
-		{"rate limited", 403, "", "", false, true},
-		{"server error", 503, "", "", false, true},
-		{"invalid tag", 200, `{"tag_name":"nightly"}`, "", false, true},
-		{"invalid response", 200, "bad json", "", false, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method == http.MethodGet && (r.Header.Get("User-Agent") == "" || r.Header.Get("Accept") != "application/vnd.github+json") {
-					t.Error("missing release request headers")
-				}
-				w.WriteHeader(tc.status)
-				_, _ = w.Write([]byte(tc.body))
-			}))
-			defer server.Close()
-			result, err := checkRelease(server.Client(), server.URL, server.URL+"/releases", "0.2.0")
-			if (err != nil) != tc.wantErr || result.latest != tc.latest || result.newer != tc.newer {
-				t.Fatalf("got %+v, err %v", result, err)
-			}
-		})
-	}
-}
-
-func TestRateLimitedAPIFollowsOfficialReleaseLink(t *testing.T) {
-	mux := http.NewServeMux()
-	mux.HandleFunc("/api", func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusTooManyRequests)
-	})
-	mux.HandleFunc("/releases/latest", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "/releases/tag/v0.10.0", http.StatusFound)
-	})
-	mux.HandleFunc("/releases/tag/v0.10.0", func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	})
-	server := httptest.NewServer(mux)
-	defer server.Close()
-	got, err := checkRelease(server.Client(), server.URL+"/api", server.URL+"/releases", "0.2.0")
-	if err != nil || !got.newer || got.latest != "v0.10.0" {
-		t.Fatal(got, err)
-	}
-}
-
-func TestAboutDialogShowsVersionAndLinks(t *testing.T) {
+func TestAboutDialogShowsProductInfo(t *testing.T) {
 	a := testApp(t)
 	tt := ui.NewTester(a.view, 480, 440)
 	if err := tt.Click("帮助"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.Click("关于 SVNHistoryToGit"); err != nil {
+	if _, ok := tt.Find("检查更新"); ok {
+		t.Fatal("Help menu still offers an update check")
+	}
+	if err := tt.Click("关于 " + product.Name); err != nil {
 		t.Fatal(err)
 	}
-	for _, label := range []string{"当前版本 v" + product.Version, "作者 edisonluc", "检查更新"} {
+	for _, label := range []string{"当前版本 v" + product.Version, "作者 edisonluc"} {
 		if !tt.HasText(label) {
 			t.Fatalf("missing %s in %v", label, tt.Texts())
 		}
 	}
-	if err := tt.Click(repositoryURL); err != nil || len(tt.OpenedURLs()) != 1 || tt.OpenedURLs()[0] != repositoryURL {
-		t.Fatal(err, tt.OpenedURLs())
+	for _, label := range []string{"https://github.com/edisonluc/SVNHistoryToGit", "检查更新"} {
+		if _, ok := tt.Find(label); ok {
+			t.Fatalf("unexpected %s in About dialog", label)
+		}
+	}
+	if err := tt.Click("关闭"); err != nil {
+		t.Fatal(err)
+	}
+	if a.aboutOpen {
+		t.Fatal("About dialog is still open")
 	}
 }
 

@@ -265,8 +265,7 @@ func (a *app) authorsLibraryView(c *ui.Context, small bool) {
 		}
 	}
 	a.libraryPanes(c, small, p.mode != "", func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(2).Children(func() {
-			ui.SearchField(c.Key("author-search"), &p.query).Label("搜索作者").Placeholder("搜索作者").MinWidth(0).Grow(1)
+		librarySearch(c, "搜索作者", &p.query, func() {
 			libraryTool(c, "新增作者", glyphPlus, func() { a.editGlobalAuthor(author{}) })
 			libraryTool(c, "导入 authors.txt", glyphImport, a.pickAuthorsFile)
 		})
@@ -290,15 +289,13 @@ func (a *app) authorsLibraryView(c *ui.Context, small bool) {
 		}
 	}, func() {
 		if small {
-			ui.Row(c).Children(func() {
-				ui.Button(c, "返回列表").OnClick(func() { p.mode, p.selected, p.deleting, p.preview = "", "", false, nil })
-			})
+			libraryBack(c, func() { p.mode, p.selected, p.deleting, p.preview = "", "", false, nil })
 		}
 		switch p.mode {
 		case "edit":
-			ui.Column(c.Key("edit:" + p.selected)).FillWidth().Gap(20).Children(func() { a.globalAuthorForm(c) })
+			ui.Column(c.Key("edit:" + p.selected)).FillWidth().Gap(16).Children(func() { a.globalAuthorForm(c) })
 		case "import":
-			ui.Column(c).FillWidth().Gap(20).Children(func() { a.authorImportView(c) })
+			ui.Column(c).FillWidth().Gap(16).Children(func() { a.authorImportView(c) })
 		default:
 			if a.busy != "" {
 				return
@@ -322,13 +319,13 @@ func (a *app) globalAuthorForm(c *ui.Context) {
 	if p.selected == "" {
 		heading = "新增作者"
 	}
-	libraryDetailHeader(c, heading, "多个 SVN 仓库中的同名用户共用这条映射。")
+	libraryDetailHeader(c, heading, "所有仓库的同名 SVN 用户共用此映射。仅修改一次迁移时，请在确认页编辑作者。")
 	libraryGroup(c, "提交身份", glyphUser, func() {
 		librarySetting(c, "SVN 用户名", "原始提交记录中的账号", false, func() {
 			if p.selected == "" {
 				libraryInput(c, "SVN 用户名", &p.edit.SVNUser, "用户名")
 			} else {
-				ui.Text(c, p.selected).FontSize(13).Selectable()
+				ui.Text(c, p.selected).FillWidth().MinWidth(0).FontSize(13).Selectable()
 			}
 		})
 		librarySetting(c, "Git 姓名", "", false, func() { libraryInput(c, "Git 姓名", &p.edit.Name, "姓名") })
@@ -365,9 +362,24 @@ func (a *app) authorImportView(c *ui.Context) {
 	if len(p.preview) == 0 {
 		hint(c, "文件中没有作者映射")
 	} else {
+		counts := make(map[string]int)
+		for _, row := range p.preview {
+			counts[row.status]++
+		}
+		ui.Row(c).FillWidth().Wrap().Gap(12).Children(func() {
+			for _, status := range []string{"新增", "更新", "未更改", "无效"} {
+				if count := counts[status]; count > 0 {
+					color := muted
+					if status == "无效" {
+						color = warn
+					}
+					ui.Text(c, fmt.Sprintf("%s %d", status, count)).FontSize(13).TextColor(color)
+				}
+			}
+		})
 		libraryGroup(c, fmt.Sprintf("作者映射 · %d 行", len(p.preview)), glyphList, func() {
 			for i, row := range p.preview {
-				item := ui.Column(c.Key(row.line)).FillWidth().Padding(11, 16).Gap(3)
+				item := ui.Column(c.Key(row.line)).FillWidth().Padding(10, 14).Gap(3)
 				if i+1 < len(p.preview) {
 					item.BorderWidth(0, 0, 1, 0).BorderColor(line)
 				}

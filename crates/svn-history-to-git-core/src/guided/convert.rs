@@ -179,12 +179,19 @@ impl Svn<'_> {
                 author: author.into(),
                 date,
                 timestamp,
-                message: child_text(entry, "msg")?.into(),
+                message: entry
+                    .children()
+                    .find(|n| n.has_tag_name("msg"))
+                    .and_then(|n| n.text())
+                    .unwrap_or_default()
+                    .into(),
                 changed,
             });
         }
         if history.is_empty() {
-            return Err(SvnHistoryToGitError::Svn(format!("没有可读取的路径历史 {target}")));
+            return Err(SvnHistoryToGitError::Svn(format!(
+                "没有可读取的路径历史 {target}"
+            )));
         }
         Ok(history)
     }

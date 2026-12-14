@@ -124,6 +124,7 @@ pub(super) async fn selected(
         commit_oid,
         files,
         revisions: expected.len() as u64,
+        merge: None,
     })
 }
 

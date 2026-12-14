@@ -29,6 +29,8 @@ enum Request {
     Remote {
         remote: String,
         target_branch: Option<String>,
+        #[serde(default)]
+        allow_mainline_merge: bool,
         git_credential_id: Option<String>,
     },
     Credential {
@@ -128,13 +130,22 @@ async fn dispatch(storage: &Storage, request: Request) -> Result<Value> {
         Request::Remote {
             remote,
             target_branch,
+            allow_mainline_merge,
             git_credential_id,
         } => {
             let (env, _askpass) = jobs::git_auth(storage, git_credential_id.as_deref()).await?;
             if let Some(branch) = target_branch {
-                let refs = publish::check_targets(&remote, &[format!("refs/heads/{branch}")], &env)
-                    .await?;
-                return Ok(json!({"empty":refs.is_empty(),"existing_refs":refs}));
+                let name = format!("refs/heads/{branch}");
+                let (refs, base) = publish::check_targets(
+                    &remote,
+                    std::slice::from_ref(&name),
+                    &env,
+                    allow_mainline_merge.then_some(name.as_str()),
+                )
+                .await?;
+                return Ok(
+                    json!({"empty":refs.is_empty(),"existing_refs":refs,"mainline_base":base}),
+                );
             }
             publish::check_empty(&remote, &env).await?;
             Ok(json!({"empty":true}))
@@ -161,7 +172,10 @@ async fn dispatch(storage: &Storage, request: Request) -> Result<Value> {
         }
         Request::Credentials => Ok(json!(storage.list_credentials()?)),
         Request::Doctor => Ok(json!(
-            svn_history_to_git_core::doctor::run_doctor(&svn_history_to_git_core::process::ProcessRegistry::new()).await
+            svn_history_to_git_core::doctor::run_doctor(
+                &svn_history_to_git_core::process::ProcessRegistry::new()
+            )
+            .await
         )),
         Request::History => {
             let mut rows: Vec<_> = storage.guided_history_with_times()?.into_iter().map(|(job, updated_at)| json!({

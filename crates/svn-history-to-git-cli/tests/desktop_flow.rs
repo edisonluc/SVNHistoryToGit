@@ -92,6 +92,100 @@ fn author<'a>(rows: &'a Value, user: &str) -> &'a Value {
 }
 
 #[test]
+fn merge_svn_into_existing_main_and_stop_before_conflicting_changes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let svn = svn_repository(root, "source");
+    fs::write(root.join("file"), "SVN content").unwrap();
+    svn_commit(
+        root,
+        &svn,
+        "dev",
+        "Import code",
+        &["mkdir", "trunk", "put", "file", "trunk/code"],
+    );
+    let project = request(root, json!({"op":"browse","url":svn}));
+    invoke(root, "git", &["init", "--bare", "-b", "main", "remote.git"]);
+    let bare = root.join("remote.git");
+    invoke(root, "git", &["init", "-b", "main", "seed"]);
+    let seed = root.join("seed");
+    fs::write(seed.join("README"), "Git content").unwrap();
+    invoke(&seed, "git", &["add", "README"]);
+    invoke(
+        &seed,
+        "git",
+        &[
+            "-c",
+            "user.name=Dev",
+            "-c",
+            "user.email=dev@example.org",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-m",
+            "Initial Git commit",
+        ],
+    );
+    invoke(&seed, "git", &["push", bare.to_str().unwrap(), "main"]);
+    let check =
+        json!({"op":"remote","remote":bare,"target_branch":"main","allow_mainline_merge":true});
+    let base = request(root, check.clone())["mainline_base"].clone();
+    assert_eq!(base, invoke(&seed, "git", &["rev-parse", "HEAD"]));
+    let mut manifest = json!({"svn_url":project["url"],"uuid":project["uuid"],"revision":1,
+        "remote":bare,"mainline_base":base,"refs":[{"kind":"trunk","path":"trunk","name":"main"}]});
+    let job = request(root, json!({"op":"run","manifest":manifest}));
+    let oid = &job["verified"][0]["commit_oid"];
+    assert_eq!(oid, &invoke(&bare, "git", &["rev-parse", "main"]));
+    assert_eq!(invoke(&bare, "git", &["rev-parse", "main^1"]), base);
+    assert_eq!(
+        invoke(&bare, "git", &["log", "-1", "--format=%s", "main^2"]),
+        "Import code"
+    );
+    assert_eq!(
+        invoke(&bare, "git", &["show", "main:README"]),
+        "Git content"
+    );
+    assert_eq!(invoke(&bare, "git", &["show", "main:code"]), "SVN content");
+    assert_eq!(job["commit_count"], 1);
+
+    // A previously confirmed tip is stale. A fresh run of the same import is a no-op.
+    let stale = events(root, json!({"op":"run","manifest":manifest}))
+        .pop()
+        .unwrap();
+    assert!(
+        stale["message"].as_str().unwrap().contains("已变化"),
+        "{stale}"
+    );
+    manifest["mainline_base"] = request(root, check.clone())["mainline_base"].clone();
+    let rerun = request(root, json!({"op":"run","manifest":manifest}));
+    assert_eq!(rerun["verified"][0]["commit_oid"], *oid);
+
+    // Both sides added README differently. Even the optional branch must stay unpublished.
+    svn_commit(
+        root,
+        &svn,
+        "dev",
+        "Add README",
+        &["put", "file", "trunk/README", "cp", "1", "trunk", "release"],
+    );
+    manifest["revision"] = json!(2);
+    manifest["refs"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"kind":"branch","path":"release","name":"release"}));
+    let failed = events(root, json!({"op":"run","manifest":manifest}));
+    let error = failed.last().unwrap()["message"].as_str().unwrap();
+    assert!(
+        error.contains("文件冲突") && error.contains("README"),
+        "{error}"
+    );
+    assert_eq!(
+        invoke(&bare, "git", &["show-ref"]),
+        format!("{} refs/heads/main", oid.as_str().unwrap())
+    );
+}
+
+#[test]
 fn inspect_nested_branch_project_uses_its_actual_layout() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();

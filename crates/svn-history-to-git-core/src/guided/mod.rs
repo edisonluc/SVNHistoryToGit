@@ -1,4 +1,4 @@
-//! Publish the confirmed SVN histories as new branches and tags in a Git repository.
+//! Publish the confirmed SVN histories to the selected Git branches and tags.
 pub mod convert;
 pub mod jobs;
 pub mod publish;
@@ -32,6 +32,9 @@ pub struct Manifest {
     pub uuid: String,
     pub revision: u64,
     pub remote: String,
+    /// The remote mainline tip explicitly selected for merging at preflight.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mainline_base: Option<String>,
     #[serde(default)]
     pub web_url: String,
     pub refs: Vec<ScopeRef>,
@@ -51,6 +54,14 @@ pub struct VerifiedRef {
     pub commit_oid: String,
     pub files: u64,
     pub revisions: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge: Option<MainlineMerge>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct MainlineMerge {
+    pub base: String,
+    pub imported: String,
 }
 
 fn invalid(message: impl Into<String>) -> SvnHistoryToGitError {
@@ -98,6 +109,13 @@ impl Manifest {
         source::source_url(&self.svn_url)?;
         publish::validate_remote(&self.remote)?;
         transform::validate(self)?;
+        if self
+            .mainline_base
+            .as_deref()
+            .is_some_and(|oid| !publish::valid_oid(oid))
+        {
+            return Err(invalid("目标分支的基准提交无效，请重新检查 Git 目标"));
+        }
         if self.revision == 0 || self.uuid.is_empty() || self.remote.trim().is_empty() {
             return Err(invalid("请重新检查 SVN 修订和远端仓库"));
         }

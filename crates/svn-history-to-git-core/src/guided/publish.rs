@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write;
 use std::path::Path;
 
-use super::VerifiedRef;
+use super::{MainlineMerge, VerifiedRef};
 use crate::error::{Result, SvnHistoryToGitError};
 use crate::process::{run_command, CommandSpec, ProcessRegistry};
 
@@ -11,7 +11,9 @@ type Progress<'a> = &'a (dyn Fn(&str, &str) -> Result<()> + Sync);
 
 fn protocol(remote: &str) -> Result<&'static str> {
     let invalid = || {
-        SvnHistoryToGitError::Config("请输入 HTTP(S)、SSH 或本地 Git 仓库地址，凭据请在认证区域填写".into())
+        SvnHistoryToGitError::Config(
+            "请输入 HTTP(S)、SSH 或本地 Git 仓库地址，凭据请在认证区域填写".into(),
+        )
     };
     if remote.is_empty()
         || remote.starts_with('-')
@@ -116,12 +118,33 @@ impl<'a> Remote<'a> {
                     .iter()
                     .any(|hint| reason.contains(hint))
                     {
-                        return SvnHistoryToGitError::Credential(format!("远端 Git 认证失败：{stderr}"));
+                        return SvnHistoryToGitError::Credential(format!(
+                            "远端 Git 认证失败：{stderr}"
+                        ));
                     }
                 }
                 err
             })?;
         Ok(output.stdout)
+    }
+
+    async fn command(&self, args: &[&str]) -> Result<String> {
+        self.git(CommandSpec::new(
+            "git",
+            args.iter().map(|s| s.to_string()).collect(),
+        ))
+        .await
+    }
+
+    async fn is_ancestor(&self, old: &str, new: &str) -> Result<bool> {
+        match self
+            .command(&["merge-base", "--is-ancestor", old, new])
+            .await
+        {
+            Ok(_) => Ok(true),
+            Err(SvnHistoryToGitError::CommandFailed { code: Some(1), .. }) => Ok(false),
+            Err(err) => Err(err),
+        }
     }
 
     async fn read_refs(&self) -> Result<RemoteRefs> {
@@ -139,7 +162,9 @@ impl<'a> Remote<'a> {
                 || !is_destination(name.trim_end_matches("^{}"))
                 || refs.insert(name.to_owned(), oid.to_owned()).is_some()
             {
-                return Err(SvnHistoryToGitError::Git(format!("远端 Git 引用无效：{name}")));
+                return Err(SvnHistoryToGitError::Git(format!(
+                    "远端 Git 引用无效：{name}"
+                )));
             }
         }
         Ok(refs)
@@ -160,7 +185,9 @@ impl<'a> Remote<'a> {
 
     async fn verify_local(&self, refs: &[VerifiedRef]) -> Result<()> {
         if refs.is_empty() {
-            return Err(SvnHistoryToGitError::Verification("缺少已核验的本地引用".into()));
+            return Err(SvnHistoryToGitError::Verification(
+                "缺少已核验的本地引用".into(),
+            ));
         }
         let mut destinations = HashSet::new();
         let mut input = String::new();
@@ -174,6 +201,19 @@ impl<'a> Remote<'a> {
                     "本地核验记录无效：{}",
                     item.full_ref
                 )));
+            }
+            if let Some(merge) = &item.merge {
+                if !item.full_ref.starts_with("refs/heads/")
+                    || !valid_oid(&merge.base)
+                    || !valid_oid(&merge.imported)
+                    || !self.is_ancestor(&merge.base, &item.oid).await?
+                    || !self.is_ancestor(&merge.imported, &item.oid).await?
+                {
+                    return Err(SvnHistoryToGitError::Verification(format!(
+                        "{} 合并结果缺少已确认的 Git 或 SVN 历史",
+                        item.full_ref
+                    )));
+                }
             }
             writeln!(input, "{}\n{}^{{commit}}", item.oid, item.oid).unwrap();
         }
@@ -221,8 +261,9 @@ impl<'a> Remote<'a> {
             args.push("--atomic".into());
         }
         for item in missing {
-            // Empty expected value means this destination must not already exist.
-            args.push(format!("--force-with-lease={}:", item.full_ref));
+            // Compare-and-swap the confirmed tip; new refs still require absence.
+            let expected = item.merge.as_ref().map_or("", |m| m.base.as_str());
+            args.push(format!("--force-with-lease={}:{expected}", item.full_ref));
         }
         args.extend(["--".into(), name]);
         for item in missing {
@@ -280,7 +321,11 @@ impl<'a> Remote<'a> {
         ];
         let mut tips = String::new();
         for item in refs {
-            writeln!(tips, "{}", item.commit_oid).unwrap();
+            let imported = item
+                .merge
+                .as_ref()
+                .map_or(&item.commit_oid, |m| &m.imported);
+            writeln!(tips, "{imported}").unwrap();
         }
         self.git(
             CommandSpec::new("git", args)
@@ -291,7 +336,11 @@ impl<'a> Remote<'a> {
         Ok(())
     }
 
-    async fn reconcile_push_error(&self, refs: &[VerifiedRef], error: SvnHistoryToGitError) -> Result<()> {
+    async fn reconcile_push_error(
+        &self,
+        refs: &[VerifiedRef],
+        error: SvnHistoryToGitError,
+    ) -> Result<()> {
         // A lost acknowledgement can leave some or all destinations already published.
         let actual = self.read_refs().await.map_err(|read_error| {
             SvnHistoryToGitError::Git(format!("{error}\n无法核对发布结果：{read_error}"))
@@ -300,7 +349,10 @@ impl<'a> Remote<'a> {
         if status.complete() {
             return Ok(());
         }
-        Err(SvnHistoryToGitError::Git(format!("{error}\n{}", status.summary())))
+        Err(SvnHistoryToGitError::Git(format!(
+            "{error}\n{}",
+            status.summary()
+        )))
     }
 
     async fn push_missing(
@@ -322,7 +374,7 @@ impl<'a> Remote<'a> {
             Err(error) => return self.reconcile_push_error(refs, error).await,
         }
         for (index, item) in missing.iter().enumerate() {
-            progress("push", &format!("正在逐项创建 {}", item.full_ref))?;
+            progress("push", &format!("正在推送 {}", item.full_ref))?;
             if let Err(error) = self.create(&[item], false).await {
                 return self.reconcile_push_error(refs, error).await;
             }
@@ -354,7 +406,7 @@ fn is_destination(name: &str) -> bool {
         && gix::validate::reference::name(name.into()).is_ok()
 }
 
-fn valid_oid(oid: &str) -> bool {
+pub(super) fn valid_oid(oid: &str) -> bool {
     matches!(oid.len(), 40 | 64) && oid.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
@@ -383,7 +435,9 @@ fn require_available<'a>(
 ) -> Result<()> {
     for name in targets {
         if !is_destination(name) {
-            return Err(SvnHistoryToGitError::Config(format!("无效的 Git 目标名称 {name}")));
+            return Err(SvnHistoryToGitError::Config(format!(
+                "无效的 Git 目标名称 {name}"
+            )));
         }
         let child_prefix = format!("{name}/");
         let conflict = remote
@@ -411,10 +465,20 @@ pub async fn check_targets(
     remote: &str,
     targets: &[String],
     env: &HashMap<String, String>,
-) -> Result<Vec<String>> {
+    merge_target: Option<&str>,
+) -> Result<(Vec<String>, Option<String>)> {
     let refs = Remote::new(remote, env, None)?.read_refs().await?;
-    require_available(&refs, targets.iter().map(String::as_str))?;
-    Ok(refs.into_keys().filter(|r| !r.ends_with("^{}")).collect())
+    let base = merge_target.and_then(|name| refs.get(name)).cloned();
+    require_available(
+        &refs,
+        targets.iter().map(String::as_str).filter(|name| {
+            !(Some(*name) == merge_target && name.starts_with("refs/heads/") && base.is_some())
+        }),
+    )?;
+    Ok((
+        refs.into_keys().filter(|r| !r.ends_with("^{}")).collect(),
+        base,
+    ))
 }
 
 #[derive(Default)]
@@ -465,6 +529,170 @@ fn compare<'a>(refs: &'a [VerifiedRef], remote: &RemoteRefs) -> Status<'a> {
     status
 }
 
+fn merge_conflict(full_ref: &str, paths: &str) -> SvnHistoryToGitError {
+    SvnHistoryToGitError::Git(format!(
+        "合并 {full_ref} 时发生文件冲突，已停止推送。冲突路径：\n{paths}"
+    ))
+}
+
+/// Older merge-tree only reports a three-tree diff. Use Git's recursive merge
+/// strategy with a private index and checkout to obtain an actual merged tree.
+async fn merge_tree_with_index(
+    git: &Remote<'_>,
+    full_ref: &str,
+    base: &str,
+    imported: &str,
+) -> Result<String> {
+    let git_dir = git.command(&["rev-parse", "--absolute-git-dir"]).await?;
+    let scratch = tempfile::tempdir_in(&git_dir)?;
+    let checkout = scratch.path().join("worktree");
+    std::fs::create_dir(&checkout)?;
+    let local = Remote {
+        workdir: Some(&checkout),
+        ..*git
+    };
+    let run = |args: &[&str]| {
+        let mut argv = vec![
+            "-c".into(),
+            format!("core.hooksPath={}", scratch.path().join("hooks").display()),
+            "-c".into(),
+            "core.longpaths=true".into(),
+            "-c".into(),
+            "core.quotePath=false".into(),
+            "-c".into(),
+            "core.sparseCheckout=false".into(),
+            "-c".into(),
+            "submodule.recurse=false".into(),
+        ];
+        argv.extend(args.iter().map(|s| s.to_string()));
+        local.git(
+            CommandSpec::new("git", argv)
+                .env("GIT_DIR", &git_dir)
+                .env("GIT_WORK_TREE", ".")
+                .env(
+                    "GIT_INDEX_FILE",
+                    scratch.path().join("index").to_string_lossy(),
+                )
+                .env("GIT_LFS_SKIP_SMUDGE", "1"),
+        )
+    };
+    run(&["read-tree", "--reset", "-u", base]).await?;
+    match run(&["merge-recursive", "--", base, imported]).await {
+        Ok(_) => run(&["write-tree"]).await,
+        Err(error @ SvnHistoryToGitError::CommandFailed { code: Some(1), .. }) => {
+            let paths = run(&["diff", "--no-ext-diff", "--name-only", "--diff-filter=U"]).await?;
+            if paths.is_empty() {
+                return Err(error);
+            }
+            Err(merge_conflict(full_ref, &paths))
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// Join the verified SVN history to the confirmed remote tip before publication.
+pub(super) async fn merge_mainline(
+    remote: &str,
+    workdir: &Path,
+    env: &HashMap<String, String>,
+    item: &mut VerifiedRef,
+    base: &str,
+) -> Result<()> {
+    let git = Remote::new(remote, env, Some(workdir))?;
+    git.command(&[
+        "fetch",
+        "--no-tags",
+        "--no-recurse-submodules",
+        "--",
+        remote,
+        &item.full_ref,
+    ])
+    .await?;
+    let fetched = git
+        .command(&["rev-parse", "--verify", "FETCH_HEAD^{commit}"])
+        .await?;
+    if fetched != base {
+        return Err(SvnHistoryToGitError::Git(format!(
+            "{} 已变化，请重新检查 Git 目标",
+            item.full_ref
+        )));
+    }
+    let imported = &item.commit_oid;
+    let tip = if git.is_ancestor(imported, base).await? {
+        base.to_owned()
+    } else if git.is_ancestor(base, imported).await? {
+        imported.clone()
+    } else {
+        let tree = match git
+            .command(&[
+                "-c",
+                "core.quotePath=false",
+                "merge-tree",
+                "--write-tree",
+                "--allow-unrelated-histories",
+                "--name-only",
+                "--no-messages",
+                base,
+                imported,
+            ])
+            .await
+        {
+            Ok(tree) => tree,
+            Err(SvnHistoryToGitError::CommandFailed {
+                code: Some(1),
+                stderr,
+                ..
+            }) => {
+                let paths = stderr
+                    .split_once('\n')
+                    .map_or(stderr.as_str(), |(_, paths)| paths);
+                return Err(merge_conflict(&item.full_ref, paths));
+            }
+            Err(SvnHistoryToGitError::CommandFailed {
+                code: Some(129),
+                stderr,
+                ..
+            }) if stderr.contains("usage: git merge-tree") => {
+                merge_tree_with_index(&git, &item.full_ref, base, imported).await?
+            }
+            Err(err) => return Err(err),
+        };
+        if !valid_oid(&tree) {
+            return Err(SvnHistoryToGitError::Verification(
+                "无法读取合并后的 Git 文件树".into(),
+            ));
+        }
+        let message = format!(
+            "Merge SVN history into {}",
+            item.full_ref.trim_start_matches("refs/heads/")
+        );
+        git.command(&[
+            "-c",
+            "user.name=SVNHistoryToGit",
+            "-c",
+            "user.email=svn-history-to-git@localhost",
+            "commit-tree",
+            &tree,
+            "-p",
+            base,
+            "-p",
+            imported,
+            "-m",
+            &message,
+        ])
+        .await?
+    };
+    git.command(&["update-ref", &item.full_ref, &tip, imported])
+        .await?;
+    item.merge = Some(MainlineMerge {
+        base: base.into(),
+        imported: imported.clone(),
+    });
+    item.oid = tip.clone();
+    item.commit_oid = tip;
+    Ok(())
+}
+
 pub async fn publish(
     remote: &str,
     workdir: &Path,
@@ -476,9 +704,33 @@ pub async fn publish(
 ) -> Result<Vec<String>> {
     let target = Remote::new(remote, env, Some(workdir))?;
     target.verify_local(refs).await?;
-    let before = target.read_refs().await?;
+    let mut before = target.read_refs().await?;
+    for item in refs {
+        if let Some(merge) = &item.merge {
+            match before.get(&item.full_ref) {
+                Some(current) if current == &merge.base => {
+                    if current != &item.oid {
+                        // Stage this update alongside the refs still to be created.
+                        before.remove(&item.full_ref);
+                    }
+                }
+                Some(current) if resume && current == &item.oid => {}
+                _ => {
+                    return Err(SvnHistoryToGitError::Git(format!(
+                        "{} 已变化，请重新检查 Git 目标",
+                        item.full_ref
+                    )))
+                }
+            }
+        }
+    }
     if !resume {
-        require_available(&before, refs.iter().map(|r| r.full_ref.as_str()))?;
+        require_available(
+            &before,
+            refs.iter()
+                .filter(|r| r.merge.is_none())
+                .map(|r| r.full_ref.as_str()),
+        )?;
     }
     let initial = compare(refs, &before);
     if !initial.conflicts.is_empty() {

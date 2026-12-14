@@ -139,7 +139,7 @@ func (p credentialProfile) serverLabel() string {
 	if p.hostless() {
 		return "未指定服务器"
 	}
-	return p.Host
+	return safeDiagnostic(p.Host)
 }
 
 type credentialEditor struct {
@@ -344,8 +344,7 @@ func (a *app) credentialsLibraryView(c *ui.Context, small bool) {
 	}
 	add := func() { page.selectProfile(credentialProfile{Kind: svnPassword}) }
 	list := func() {
-		ui.Row(c).FillWidth().Gap(2).AlignItems(ui.Center).Children(func() {
-			ui.SearchField(c.Key("search"), &page.search).Placeholder("搜索凭据").Label("搜索凭据").MinWidth(0).Grow(1)
+		librarySearch(c, "搜索凭据", &page.search, func() {
 			libraryTool(c, "新增凭据", glyphPlus, add)
 		})
 		count := 0
@@ -384,9 +383,9 @@ func (a *app) credentialsLibraryView(c *ui.Context, small bool) {
 			ui.Row(c).Children(func() { primary(c, "新增凭据", a.busy != "", add) })
 			return
 		}
-		ui.Column(c.Key(page.generation)).FillWidth().Gap(20).Disabled(a.busy != "").DimDisabled(false).Children(func() {
+		ui.Column(c.Key(page.generation)).FillWidth().Gap(16).Disabled(a.busy != "").DimDisabled(false).Children(func() {
 			if small {
-				ui.Row(c).Children(func() { ui.Button(c, "返回列表").OnClick(a.discardCredentialEditor) })
+				libraryBack(c, a.discardCredentialEditor)
 			}
 			a.credentialForm(c)
 		})
@@ -404,7 +403,7 @@ func (a *app) credentialForm(c *ui.Context) {
 	if e.ID == "" {
 		heading = "新增凭据"
 	}
-	libraryDetailHeader(c, heading, "")
+	libraryDetailHeader(c, heading, "密码、令牌和私钥口令由本机 Windows 凭据管理器保管。")
 	libraryGroup(c, "账号信息", glyphUser, func() {
 		librarySetting(c, "凭据类型", "", false, func() {
 			if e.ID != "" || page.useID != nil {
@@ -418,7 +417,7 @@ func (a *app) credentialForm(c *ui.Context) {
 						e.Kind, e.secret, e.Key = kind, "", ""
 					}
 				}
-			}).Label("选择凭据类型").FillWidth().Justify(ui.SpaceBetween).Background(c.Theme().Background)
+			}).Label("选择凭据类型").FillWidth().Height(32).Justify(ui.SpaceBetween).Background(paper)
 		})
 		librarySetting(c, "显示名称", "", false, func() {
 			libraryInput(c, "显示名称", &e.Name, "例如：发布账号")
@@ -454,22 +453,30 @@ func (a *app) credentialForm(c *ui.Context) {
 			})
 		}
 	})
-	canSave := strings.TrimSpace(e.Name) != "" && strings.TrimSpace(e.Username) != ""
-	if e.Kind == gitSSH {
-		canSave = canSave && strings.TrimSpace(e.Key) != ""
-	} else if e.ID == "" || e.rotate {
-		canSave = canSave && e.secret != ""
+	var missing string
+	switch {
+	case strings.TrimSpace(e.Name) == "":
+		missing = "显示名称"
+	case strings.TrimSpace(e.Username) == "":
+		missing = "用户名"
+	case e.Kind == gitSSH && strings.TrimSpace(e.Key) == "":
+		missing = "SSH 私钥路径"
+	case e.Kind != gitSSH && (e.ID == "" || e.rotate) && e.secret == "":
+		missing = secretLabel
 	}
 	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 		if e.ID != "" {
 			ui.Button(c, "删除凭据").TextColor(warn).OnClick(func() { page.deleting = true })
 		}
 		ui.Spacer(c)
+		if missing != "" {
+			ui.Text(c, "请填写"+missing).MinWidth(0).FontSize(12).TextColor(muted)
+		}
 		label := "保存凭据"
 		if page.useID != nil {
 			label = "保存并使用"
 		}
-		primary(c, label, !canSave, a.saveLibraryCredential)
+		primary(c, label, missing != "", a.saveLibraryCredential)
 	})
 }
 func (a *app) saveLibraryCredential() {

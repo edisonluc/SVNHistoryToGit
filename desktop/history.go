@@ -34,7 +34,7 @@ var legacyStatusNames = map[string]string{
 
 func historyStage(j job) string {
 	if !strings.HasPrefix(j.ID, "legacy:") {
-		return stageTitle(j.Stage)
+		return resultTitle(j, false)
 	}
 	status := legacyStatusNames[j.Stage]
 	if status == "" {
@@ -103,6 +103,19 @@ func (a *app) historyRecord(c *ui.Context, j job) {
 		ui.Column(c).MinWidth(0).Grow(1).Children(func() { libraryDetailHeader(c, historyName(j), caption) })
 		primary(c, "打开任务", a.busy != "", func() { a.loadJob(j.ID) })
 	})
+	if !strings.HasPrefix(j.ID, "legacy:") {
+		panel(c).Children(func() {
+			title(c, "迁移进度")
+			if j.Stage == "failed" && j.FailedStage == "" {
+				hint(c, "打开任务查看中断阶段和恢复操作。")
+				return
+			}
+			resultTimeline(c, j, false)
+			if j.Stage == "remote_verify" {
+				hint(c, "打开任务可重新核对远端，不会重复推送。")
+			}
+		})
+	}
 	svn := j.Manifest.URL
 	if svn == "" {
 		svn = j.Title

@@ -65,6 +65,7 @@ async fn root_snapshot_applies_only_confirmed_exclusions_and_lfs() {
         uuid,
         revision: 1,
         remote: "test".into(),
+        mainline_base: None,
         web_url: String::new(),
         refs: vec![ScopeRef {
             kind: "trunk".into(),
@@ -174,6 +175,12 @@ async fn preserves_selected_svn_histories_and_repository_bytes() {
         ],
     );
     commit("history only", &["mkdir", "old/trunk/empty"]);
+    // A revision without svn:log has no <msg> element in svn log --xml.
+    run(
+        cwd,
+        "svnadmin",
+        &["delrevprop", "source", "-r", "2", "svn:log"],
+    );
     commit("unrelated", &["mkdir", "other"]);
     commit(
         "release from r1",
@@ -229,6 +236,7 @@ async fn preserves_selected_svn_histories_and_repository_bytes() {
         uuid,
         revision: 7,
         remote: "test".into(),
+        mainline_base: None,
         web_url: String::new(),
         svn_credential_id: None,
         git_credential_id: None,
@@ -266,7 +274,7 @@ async fn preserves_selected_svn_histories_and_repository_bytes() {
         git(&dest, &["log", "--format=%s", "main"])
             .lines()
             .collect::<Vec<_>>(),
-        ["project renamed", "history only", "initial"]
+        ["project renamed", "", "initial"]
     );
     assert_eq!(
         git(&dest, &["rev-parse", "main^"]),

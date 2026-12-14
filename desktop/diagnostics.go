@@ -96,7 +96,7 @@ func (a *app) diagnosisView(c *ui.Context) {
 	}
 	checking := a.busy == doctorBusy
 	ui.DialogBase(c, &a.doctorOpen, func(back, panel ui.Element) {
-		w, h := c.Size()
+		_, h := c.Size()
 		height := float32(340 + 65*(len(required)-2) + 115*issues)
 		if a.doctorMore {
 			height = 615
@@ -104,9 +104,8 @@ func (a *app) diagnosisView(c *ui.Context) {
 		if checking || a.doctorErr != "" {
 			height = 245
 		}
-		back.Background(ui.RGBA(0, 0, 0, 0.4))
-		panel.Label("工具诊断").Width(min(650, w-32)).Height(min(height, 660, h-32)).Padding(18).Gap(12).
-			Background(paper).Border(1, line).Radius(14).Shadow(0, 12, 38, 0, ui.RGBA(0, 0, 0, 0.18))
+		styleDialog(c, back, panel, "工具诊断", 650)
+		panel.Height(min(height, 660, h-32))
 		panel.Children(func() {
 			sectionTitle(c, glyphTools, "工具诊断")
 			ui.Scroll(c.Key("doctor-content")).Grow(1).MinHeight(0).FillWidth().Children(func() {
@@ -114,19 +113,20 @@ func (a *app) diagnosisView(c *ui.Context) {
 					switch {
 					case checking:
 						ui.Text(c, "正在检测本机命令…").Role(ui.RoleStatus)
+						ui.Progress(c, -1).Label(doctorBusy)
 					case a.doctorErr != "":
 						ui.Text(c, "工具检测未完成").Bold().TextColor(warn).Role(ui.RoleAlert)
 						hint(c, a.doctorErr)
 					default:
-						summary, color := "本次迁移工具已就绪", ink
+						summary, color := "本次迁移工具已就绪", c.Theme().Success
 						if issues > 0 {
 							summary, color = fmt.Sprintf("本次迁移有 %d 项工具需要处理", issues), warn
 						}
-						ui.Text(c, summary).FontSize(17).Bold().TextColor(color).Role(ui.RoleStatus)
+						ui.Text(c, summary).FontSize(15).FontWeight(600).TextColor(color).Role(ui.RoleStatus)
 						if len(required) == 3 {
 							hint(c, "当前配置启用了 Git LFS，需要 SVN、Git 和 Git LFS。")
 						} else {
-							hint(c, "常规迁移只需 SVN 和 Git 命令行工具，其他工具按需安装。")
+							hint(c, "常规迁移需要 SVN 和 Git 命令行工具。")
 						}
 						a.doctorRows(c, required, true)
 						if len(optional) > 0 {
@@ -143,12 +143,10 @@ func (a *app) diagnosisView(c *ui.Context) {
 					}
 				})
 			})
-			if a.doctorNotice != "" {
-				ui.Text(c, a.doctorNotice).FontSize(12).TextColor(muted).Role(ui.RoleStatus)
-			}
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Row(c).FillWidth().Shrink(0).AlignItems(ui.Center).Gap(10).Children(func() {
 				ui.Button(c, "重新检测").Disabled(a.busy != "").OnClick(a.diagnose)
-				ui.Spacer(c)
+				ui.Text(c, a.doctorNotice).MinWidth(0).Grow(1).MaxLines(2).FontSize(12).
+					TextColor(muted).Tooltip(a.doctorNotice).Role(ui.RoleStatus)
 				primary(c, "关闭诊断", false, func() { a.doctorOpen = false })
 			})
 		})
@@ -156,15 +154,16 @@ func (a *app) diagnosisView(c *ui.Context) {
 }
 
 func (a *app) doctorRows(c *ui.Context, tools []toolStatus, required bool) {
-	ui.Column(c).FillWidth().Background(theme.Surface).Border(1, line).Radius(10).Clip().Children(func() {
+	sheet(c).FillWidth().Clip().Children(func() {
 		for i, tool := range tools {
 			row := ui.Column(c.Key(tool.Name)).FillWidth().Padding(10, 12).Gap(4)
 			if i < len(tools)-1 {
 				row.BorderWidth(0, 0, 1, 0).BorderColor(line)
 			}
 			row.Children(func() {
-				label, color := "可用", muted
+				label, color := "可用", c.Theme().Success
 				if !tool.Available {
+					color = muted
 					if required {
 						color = warn
 					}
@@ -180,15 +179,17 @@ func (a *app) doctorRows(c *ui.Context, tools []toolStatus, required bool) {
 					}
 				}
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-					ui.Text(c, tool.Name).FontSize(14).Bold()
-					ui.Text(c, label).FontSize(12).TextColor(color)
+					ui.Text(c, tool.Name).FontSize(14).FontWeight(600)
+					ui.Box(c).Size(6, 6).Radius(3).Background(color).Shrink(0)
+					ui.Text(c, label).FontSize(12).TextColor(color).Shrink(0)
 					if tool.Available && tool.Version != "" {
 						ui.Spacer(c)
-						ui.Text(c, tool.Version).MinWidth(0).SingleLine().FontSize(12).TextColor(muted).Tooltip(tool.Version).Selectable()
+						version := safeDiagnostic(tool.Version)
+						ui.Text(c, version).MinWidth(0).SingleLine().FontSize(12).TextColor(muted).Tooltip(version).Selectable()
 					}
 				})
 				if tool.Purpose != "" {
-					hint(c, tool.Purpose)
+					hint(c, safeDiagnostic(tool.Purpose))
 				}
 				if tool.Available {
 					return
@@ -197,7 +198,7 @@ func (a *app) doctorRows(c *ui.Context, tools []toolStatus, required bool) {
 					hint(c, safeDiagnostic(tool.Detail))
 				}
 				if tool.Hint != "" {
-					ui.Text(c, tool.Hint).FontSize(13).Selectable()
+					ui.Text(c, safeDiagnostic(tool.Hint)).FontSize(13).Selectable()
 				}
 				if tool.Status == "unchecked" {
 					return

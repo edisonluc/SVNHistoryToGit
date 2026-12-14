@@ -66,6 +66,7 @@ impl Repos {
                 commit_oid: self.tip.clone(),
                 files: 0,
                 revisions: 2,
+                merge: None,
             },
             VerifiedRef {
                 full_ref: "refs/tags/v1".into(),
@@ -73,6 +74,7 @@ impl Repos {
                 commit_oid: self.tip.clone(),
                 files: 0,
                 revisions: 2,
+                merge: None,
             },
         ]
     }
@@ -95,6 +97,92 @@ impl Repos {
             .map(str::to_owned)
             .collect()
     }
+}
+
+#[tokio::test]
+async fn legacy_merge_combines_independent_edits_and_reports_overlapping_ones() {
+    let repo = Repos::new();
+    let path = repo.work.join("shared.txt");
+    let commit = |contents: &str| {
+        std::fs::write(&path, contents).unwrap();
+        git(&repo.work, &["add", "shared.txt"]);
+        git(&repo.work, &["commit", "-m", "edit shared file"]);
+        git(&repo.work, &["rev-parse", "HEAD"])
+    };
+    let common = commit("one\ntwo\nthree\nfour\nfive\n");
+    let base = commit("Git\ntwo\nthree\nfour\nfive\n");
+    git(&repo.work, &["checkout", "--detach", &common]);
+    let imported = commit("one\ntwo\nthree\nfour\nSVN\n");
+    let conflicting = commit("other\ntwo\nthree\nfour\nSVN\n");
+    repo.seed(&base, "refs/heads/main");
+    repo.seed(&conflicting, "refs/heads/import");
+    let env = HashMap::new();
+    let local = Remote::new(repo.url(), &env, Some(&repo.bare)).unwrap();
+    let refs_before = git(&repo.bare, &["show-ref"]);
+    let tree = merge_tree_with_index(&local, "refs/heads/main", &base, &imported)
+        .await
+        .unwrap();
+    assert_eq!(
+        git(&repo.bare, &["show", &format!("{tree}:shared.txt")]),
+        "Git\ntwo\nthree\nfour\nSVN"
+    );
+    let error = merge_tree_with_index(&local, "refs/heads/main", &base, &conflicting)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("文件冲突") && error.contains("shared.txt"),
+        "{error}"
+    );
+    assert_eq!(git(&repo.bare, &["show-ref"]), refs_before);
+    assert!(!repo.bare.join("index").exists());
+}
+
+#[tokio::test]
+#[cfg(windows)]
+async fn legacy_merge_preserves_long_windows_paths_on_both_sides() {
+    let repo = Repos::new();
+    let prefix = "coverage/lcov-report/".repeat(14);
+    let base_path = format!("{prefix}existing/report.html");
+    let imported_path = format!("{prefix}imported/report.html");
+    // Construct the input trees without checking them out. The fallback must
+    // materialize the first path during read-tree and the second during merge.
+    let tip = |path: &str, contents: &str| {
+        std::fs::write(repo.work.join("input"), contents).unwrap();
+        let blob = git(&repo.work, &["hash-object", "-w", "input"]);
+        git(&repo.work, &["read-tree", "--empty"]);
+        git(
+            &repo.work,
+            &[
+                "update-index",
+                "--add",
+                "--cacheinfo",
+                "100644",
+                &blob,
+                path,
+            ],
+        );
+        let tree = git(&repo.work, &["write-tree"]);
+        git(&repo.work, &["commit-tree", &tree, "-m", contents])
+    };
+    let base = tip(&base_path, "original Git report");
+    let imported = tip(&imported_path, "SVN report");
+    repo.seed(&base, "refs/heads/main");
+    repo.seed(&imported, "refs/heads/import");
+    git(&repo.bare, &["config", "core.longpaths", "false"]);
+    let env = HashMap::from([("GIT_CONFIG_COUNT".into(), "0".into())]);
+    let local = Remote::new(repo.url(), &env, Some(&repo.bare)).unwrap();
+    let tree = merge_tree_with_index(&local, "refs/heads/main", &base, &imported)
+        .await
+        .unwrap();
+    assert_eq!(
+        git(&repo.bare, &["show", &format!("{tree}:{base_path}")]),
+        "original Git report"
+    );
+    assert_eq!(
+        git(&repo.bare, &["show", &format!("{tree}:{imported_path}")]),
+        "SVN report"
+    );
 }
 
 #[tokio::test]
@@ -194,6 +282,56 @@ async fn concurrent_fast_forwardable_destination_is_preserved_and_atomic_push_is
         git(&repo.bare, &["rev-parse", "refs/heads/main"]),
         repo.parent
     );
+}
+
+#[tokio::test]
+async fn mainline_lease_rejects_concurrent_update_and_deletion_on_retry() {
+    let repo = Repos::new();
+    let mut refs = repo.selected();
+    repo.seed(&repo.parent, &refs[0].full_ref);
+    refs[0].merge = Some(MainlineMerge {
+        base: repo.parent.clone(),
+        imported: repo.tip.clone(),
+    });
+    git(&repo.work, &["switch", "--detach", &repo.parent]);
+    git(&repo.work, &["commit", "--allow-empty", "-m", "concurrent"]);
+    let changed = git(&repo.work, &["rev-parse", "HEAD"]);
+    let raced = AtomicBool::new(false);
+    let env = HashMap::new();
+    let attempt = publish(
+        repo.url(),
+        &repo.work,
+        &refs,
+        &env,
+        false,
+        false,
+        &|phase, _| {
+            if phase == "push" && !raced.swap(true, Ordering::SeqCst) {
+                repo.seed(&changed, &refs[0].full_ref);
+            }
+            Ok(())
+        },
+    )
+    .await;
+    assert!(attempt.is_err());
+    assert_eq!(git(&repo.bare, &["rev-parse", "refs/heads/main"]), changed);
+    assert_eq!(repo.names(), ["refs/heads/main"]);
+    git(
+        &repo.bare,
+        &["update-ref", "-d", "refs/heads/main", &changed],
+    );
+    assert!(publish(
+        repo.url(),
+        &repo.work,
+        &refs,
+        &env,
+        true,
+        false,
+        &|_, _| Ok(())
+    )
+    .await
+    .is_err());
+    assert!(repo.names().is_empty());
 }
 
 #[tokio::test]

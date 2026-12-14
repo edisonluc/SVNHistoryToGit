@@ -28,124 +28,244 @@ func refCount(refs []scopeRef) string {
 	}
 	return fmt.Sprintf("%d 个目标分支 · %d 个标签", b, t)
 }
+
+// The preview and the run request must validate the same manifest. Rebuild it
+// on submit so a change to the scope or the target cannot bypass a warning.
+type publicationReview struct {
+	manifest
+	refIssues map[int]string
+	blocker   string
+}
+
+func (d draft) review() publicationReview {
+	m := d.manifest()
+	r := publicationReview{manifest: m, refIssues: m.refErrors(d.remoteRefs)}
+	_, _, ruleErr := d.fileRules()
+	switch {
+	case d.Source == nil:
+		r.blocker = "请先选择 SVN 项目"
+	case !d.RemoteOK:
+		r.blocker = "请重新检查 Git 目标"
+	case !validAddress(m.URL, svnAddress) || !validAddress(m.Remote, gitAddress) || !validOptionalAddress(m.Web, pageAddress):
+		r.blocker = addressHint
+	case len(r.refIssues) > 0:
+		r.blocker = fmt.Sprintf("请修正 %d 项引用问题", len(r.refIssues))
+	case ruleErr != nil:
+		r.blocker = "文件规则 · " + ruleErr.Error()
+	default:
+		if problem := authorProblem(m.Authors); problem != "" {
+			r.blocker = "作者映射 · " + problem
+		}
+	}
+	return r
+}
+
+const (
+	confirmList = iota
+	confirmAuthors
+	confirmRules
+	confirmDirectory
+)
+
 func (a *app) confirmView(c *ui.Context, small bool) {
 	if a.d.Source == nil {
 		ui.Button(c, "返回选择 SVN 项目").OnClick(func() { a.navigate(0) })
 		return
 	}
-	i := a.d.Source
-	var route ui.Element
+	review := a.d.review()
+	panes := func() {
+		a.scopePane(c, small, review)
+		a.reviewPane(c, small, review)
+	}
 	if small {
-		route = ui.Column(c)
-	} else {
-		route = ui.Row(c)
-	}
-	route.Gap(15).Padding(12, 16).Radius(10).Background(theme.Surface).Border(1, line).Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-			hint(c, fmt.Sprintf("来源 · SVN 项目  /  r%d", i.Revision))
-			code(c, i.URL)
+		// One scroll region keeps the order scope → review → run on narrow windows.
+		ui.Scroll(c.Key("confirm")).FillWidth().Grow(1).MinHeight(0).Children(func() {
+			ui.Column(c).FillWidth().Gap(10).Children(panes)
 		})
-		if !small {
-			ui.Text(c, "→").TextColor(accent).FontSize(20)
+		return
+	}
+	ui.Row(c).FillWidth().Grow(1).MinHeight(0).AlignItems(ui.Stretch).Gap(10).Children(panes)
+}
+
+// Wide panes scroll separately, leaving their controls within reach even
+// when the list of SVN paths or Git targets is longer than the window.
+func confirmPane(c *ui.Context, small bool, key string, header, body, footer func()) {
+	p := sheet(c)
+	if !small {
+		p = p.Basis(0).Grow(1).MinHeight(0)
+	}
+	p.Children(func() {
+		ui.Row(c).FillWidth().Height(46).Shrink(0).AlignItems(ui.Center).
+			Padding(0, 12).BorderWidth(0, 0, 1, 0).BorderColor(line).Children(header)
+		content := func() {
+			ui.Column(c.Key(key)).FillWidth().Padding(16).Gap(10).Children(body)
 		}
-		ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-			hint(c, "目标 · 新建 Git 分支  /  "+a.d.Main)
-			code(c, a.d.Remote)
-		})
-	})
-	var layout ui.Element
-	if small {
-		layout = ui.Column(c)
-	} else {
-		layout = ui.Row(c).AlignItems(ui.Start)
-	}
-	card := func() ui.Element {
-		p := panel(c)
-		if !small {
-			p = p.Grow(1).Basis(0)
+		if small {
+			content()
+		} else {
+			ui.Scroll(c.Key(key)).FillWidth().Grow(1).MinHeight(0).Children(content)
 		}
-		return p
-	}
-	layout.Gap(15).Children(func() {
-		card().Children(func() {
-			sectionTitle(c, glyphFolder, "选择迁移范围")
-			ui.Row(c).Padding(9, 12).Background(tint).Radius(5).Gap(8).Children(func() {
-				ui.Text(c, "✓").TextColor(accent).Bold()
-				ui.Text(c, displaySourcePath(i.URL, i.Trunk)).Font("Consolas").Grow(1)
-				hint(c, "主线及历史 · 必选")
-			})
-			a.optionsView(c, "branch", &a.branchesOpen, &a.branchFilter)
-			a.optionsView(c, "tag", &a.tagsOpen, &a.tagFilter)
-			ui.Row(c).Wrap().Gap(8).Children(func() {
-				ui.Button(c, "修改 Git 目标").OnClick(func() { a.navigate(1) })
-				ui.Button(c, "刷新 SVN 修订").OnClick(func() { a.inspect(2) })
-			})
-		})
-		card().Children(func() {
-			m := a.d.manifest()
-			sectionTitle(c, glyphList, "本次发布清单")
-			ui.Text(c, refCount(m.Refs)).TextColor(accent).Bold()
-			problems := refErrors(m.Refs, a.d.remoteRefs)
-			for j, r := range m.Refs {
-				ui.Column(c.Key(r.Kind + "\n" + r.Path)).Gap(3).Children(func() {
-					code(c, fmt.Sprintf("%s  %s", refKind(r.Kind), displaySourcePath(i.URL, r.Path)))
-					code(c, "→  "+r.fullRef())
-					if p := problems[j]; p != "" {
-						ui.Text(c, p).FontSize(13).TextColor(warn)
-					}
-				})
-			}
-			ui.Divider(c)
-			ui.Collapsible(c, "历史与文件规则", &a.rulesOpen, func() {
-				hint(c, fmt.Sprintf("还原所选路径至 r%d 的修订，追溯复制和改名前的祖先。Git 不记录空目录及一般 SVN 属性。", i.Revision))
-				ui.Checkbox(c, &a.d.ExcludeEnabled, "排除匹配的文件")
-				if a.d.ExcludeEnabled {
-					hint(c, "相对每个选定来源的路径，每行一个 glob 表达式。")
-					ui.TextArea(c, &a.d.Exclusions).Label("排除规则").Placeholder("*.tmp").Height(78)
-				}
-				ui.Checkbox(c, &a.d.LFSEnabled, "使用 Git LFS")
-				if a.d.LFSEnabled {
-					field(c, "大文件阈值（MiB）", &a.d.LFSSize, "50")
-				}
-			})
-			globs, threshold, ruleErr := a.d.fileRules()
-			if len(globs) > 0 {
-				hint(c, "排除路径 · "+strings.Join(globs, "，"))
-			}
-			if threshold != nil {
-				hint(c, fmt.Sprintf("Git LFS · 阈值 %d MiB", *threshold))
-			}
-			if !a.d.ExcludeEnabled && !a.d.LFSEnabled {
-				hint(c, "保留全部版本化文件")
-			}
-			if ruleErr != nil {
-				ui.Text(c, ruleErr.Error()).TextColor(warn)
-			}
-			if i.ExternalWarning != "" {
-				ui.Text(c, i.ExternalWarning).TextColor(warn).Selectable()
-			}
-			if len(i.Externals) > 0 {
-				ui.Text(c, "SVN 外部引用").TextColor(warn).Bold()
-				hint(c, "外部仓库的文件需单独迁移。")
-				for _, e := range i.Externals {
-					if !strings.Contains(e, "://") {
-						code(c, e)
-					}
-				}
-			}
-			a.authorsView(c)
-			ui.Collapsible(c, "工作目录", &a.advanced, func() {
-				field(c, "任务工作目录（可选）", &a.d.Workdir, "默认由应用为每个任务创建")
-			})
-			if err := authorProblem(a.d.Authors); err != "" {
-				ui.Text(c, err).TextColor(warn)
-			}
-			hint(c, "推送前会再次检查清单中的名称，只创建新的分支和标签。")
-			primary(c, "开始迁移", len(problems) > 0 || authorProblem(a.d.Authors) != "" || ruleErr != nil || !a.d.RemoteOK, func() { a.execute(false) })
-		})
+		ui.Row(c).FillWidth().Wrap().Shrink(0).AlignItems(ui.Center).Gap(8).
+			Padding(12, 14).BorderWidth(1, 0, 0, 0).BorderColor(line).Children(footer)
 	})
 }
-func (a *app) optionsView(c *ui.Context, kind string, open *bool, filter *string) {
+
+func (a *app) scopePane(c *ui.Context, small bool, review publicationReview) {
+	i := a.d.Source
+	confirmPane(c, small, "scope", func() {
+		sectionTitle(c, glyphFolder, "选择迁移范围")
+		ui.Spacer(c)
+		ui.Text(c, fmt.Sprintf("锁定修订  r%d", i.Revision)).FontSize(12).TextColor(muted)
+	}, func() {
+		code(c, i.URL)
+		ui.Row(c).Padding(10, 12).Background(theme.Surface).Radius(7).AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Icon(c, glyphCheck).FontSize(16).TextColor(accent)
+			ui.Text(c, displaySourcePath(i.URL, i.Trunk)).Font("Consolas, Microsoft YaHei UI").Grow(1).MinWidth(0).Selectable()
+			hint(c, "主线及历史 · 必选")
+		})
+		issues := make(map[string]string, len(review.refIssues))
+		for idx, issue := range review.refIssues {
+			issues[review.Refs[idx].Path] = issue
+		}
+		a.optionsView(c, "branch", &a.branchesOpen, &a.branchFilter, issues)
+		ui.Divider(c)
+		a.optionsView(c, "tag", &a.tagsOpen, &a.tagFilter, issues)
+	}, func() {
+		ui.Button(c, "修改 Git 目标").OnClick(func() { a.navigate(1) })
+		ui.Spacer(c)
+		ui.Button(c, "刷新 SVN 修订").OnClick(func() { a.inspect(2) })
+	})
+}
+
+func (a *app) reviewPane(c *ui.Context, small bool, review publicationReview) {
+	confirmPane(c, small, fmt.Sprintf("review-%d", a.confirmTab), func() {
+		labels := []string{"本次发布清单", "作者", "规则", "目录"}
+		tabs := ui.TabsBase(c, &a.confirmTab, len(labels))
+		tabs.List.Gap(4).Children(func() {
+			for n, label := range labels {
+				tab := tabs.Tab(n).Label(label).Cursor(ui.CursorPointer).Padding(5, 9).Radius(7)
+				if n == a.confirmTab {
+					tab.Background(theme.Surface).Border(1, line).FontWeight(600)
+				} else if tab.Hovered() {
+					tab.Background(theme.SurfaceHover)
+				} else {
+					tab.TextColor(muted)
+				}
+				tab.Children(func() { ui.Text(c, label).SingleLine() })
+			}
+		})
+	}, func() {
+		switch a.confirmTab {
+		case confirmList:
+			a.releaseList(c, review)
+		case confirmAuthors:
+			title(c, "本次作者映射")
+			hint(c, "默认沿用作者库。这里的修改仅应用到本次迁移。")
+			a.authorsView(c)
+		case confirmRules:
+			a.fileRulesView(c)
+		case confirmDirectory:
+			title(c, "工作目录")
+			hint(c, "留空时自动创建独立的任务工作目录。")
+			field(c, "任务工作目录（可选）", &a.d.Workdir, "默认由应用为每个任务创建")
+		}
+	}, func() {
+		i := a.d.Source
+		ui.Column(c).Basis(0).Grow(1).MinWidth(0).Gap(4).Children(func() {
+			hint(c, refCount(review.Refs))
+			if review.blocker != "" {
+				ui.Text(c, review.blocker).TextColor(warn).FontSize(12).Role(ui.RoleAlert)
+			}
+			if len(i.Externals) > 0 || i.ExternalWarning != "" {
+				ui.Text(c, "请核对 SVN 外部引用").TextColor(warn).FontSize(12)
+			}
+		})
+		if a.confirmTab == confirmList {
+			primary(c, "开始迁移", review.blocker != "", func() { a.execute(false) })
+		} else {
+			ui.Button(c, "返回发布清单").OnClick(func() { a.confirmTab = confirmList })
+		}
+	})
+}
+
+func (a *app) releaseList(c *ui.Context, review publicationReview) {
+	i := a.d.Source
+	switch {
+	case !a.d.RemoteOK:
+		hint(c, "目标 · 待重新检查")
+	case review.MainlineBase != "":
+		hint(c, "目标 · 合并到已有 Git 分支  /  "+a.d.Main)
+	default:
+		hint(c, "目标 · 新建 Git 分支  /  "+a.d.Main)
+	}
+	code(c, review.Remote)
+	for j, r := range review.Refs {
+		ui.Divider(c)
+		ui.Column(c.Key(r.Kind + "\n" + r.Path)).Gap(5).Children(func() {
+			hint(c, fmt.Sprintf("%s  %s", refKind(r.Kind), displaySourcePath(i.URL, r.Path)))
+			code(c, "→  "+r.fullRef())
+			switch {
+			case review.refIssues[j] != "":
+				ui.Text(c, review.refIssues[j]).TextColor(warn).Selectable()
+			case !a.d.RemoteOK:
+				hint(c, "待重新检查")
+			case r.Kind == "trunk" && review.MainlineBase != "":
+				hint(c, fmt.Sprintf("合入基准  %.8s", review.MainlineBase))
+			case r.Kind != "trunk":
+				hint(c, "新建"+refKind(r.Kind))
+			}
+		})
+	}
+	ui.Divider(c)
+	if n := len(review.Authors); n > 0 {
+		hint(c, fmt.Sprintf("本次覆盖 %d 位作者的身份", n))
+	}
+	if len(review.ExcludeGlobs) > 0 {
+		hint(c, "排除路径 · "+strings.Join(review.ExcludeGlobs, "，"))
+	}
+	if review.LFSThreshold != nil {
+		hint(c, fmt.Sprintf("Git LFS · 阈值 %d MiB", *review.LFSThreshold))
+	}
+	if !a.d.ExcludeEnabled && !a.d.LFSEnabled {
+		hint(c, "保留全部版本化文件")
+	}
+	if a.d.Workdir != "" {
+		hint(c, "工作目录 · "+a.d.Workdir)
+	}
+	if i.ExternalWarning != "" {
+		ui.Text(c, safeDiagnostic(i.ExternalWarning)).TextColor(warn).Selectable()
+	}
+	if len(i.Externals) > 0 {
+		ui.Text(c, "SVN 外部引用需单独迁移").TextColor(warn).Bold()
+		for _, e := range i.Externals {
+			if !strings.Contains(e, "://") {
+				code(c, e)
+			}
+		}
+	}
+	notice := "推送前会复查目标。若分支变动，请重新检查 Git 目标。"
+	if review.MainlineBase != "" {
+		notice = "保留双方历史。文件冲突或目标分支变动时停止推送。"
+	}
+	ui.Text(c, notice).FontSize(12).TextColor(muted).LineHeight(1.5).
+		Padding(10, 12).Background(theme.Surface).Radius(7).Selectable()
+}
+
+func (a *app) fileRulesView(c *ui.Context) {
+	title(c, "历史与文件规则")
+	hint(c, fmt.Sprintf("还原所选路径至 r%d 的修订，追溯复制和改名前的祖先。Git 不记录空目录及一般 SVN 属性。", a.d.Source.Revision))
+	ui.Checkbox(c, &a.d.ExcludeEnabled, "排除匹配的文件")
+	if a.d.ExcludeEnabled {
+		hint(c, "相对每个选定来源的路径，每行一个 glob 表达式。")
+		ui.TextArea(c, &a.d.Exclusions).Label("排除规则").Placeholder("*.tmp").Height(78)
+	}
+	ui.Checkbox(c, &a.d.LFSEnabled, "使用 Git LFS")
+	if a.d.LFSEnabled {
+		field(c, "大文件阈值（MiB）", &a.d.LFSSize, "50")
+	}
+}
+
+func (a *app) optionsView(c *ui.Context, kind string, open *bool, filter *string, issues map[string]string) {
 	total, selected := 0, 0
 	for _, o := range a.d.Options {
 		if o.Kind == kind {
@@ -175,6 +295,9 @@ func (a *app) optionsView(c *ui.Context, kind string, open *bool, filter *string
 					ui.Checkbox(c, &o.Selected, o.Path)
 					if o.Selected {
 						field(c, "目标"+name+"名", &o.Name, "Git 引用名")
+						if issue := issues[o.Path]; issue != "" {
+							ui.Text(c, issue).FontSize(12).TextColor(warn).Selectable()
+						}
 					}
 				})
 			}
